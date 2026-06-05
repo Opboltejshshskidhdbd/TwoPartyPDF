@@ -31,6 +31,7 @@ public class StudyAdapter extends RecyclerView.Adapter<StudyAdapter.ViewHolder> 
         StudyItem item = items.get(position);
         holder.name.setText(item.name);
         
+        // Main Card Click: Folder ya PDF open karega
         holder.itemView.setOnClickListener(v -> {
             if (item.path == null) {
                 ((MainActivity) context).openFolder(item.id, item.name);
@@ -42,11 +43,15 @@ public class StudyAdapter extends RecyclerView.Adapter<StudyAdapter.ViewHolder> 
             }
         });
 
-        holder.itemView.setOnLongClickListener(v -> {
-            ((MainActivity) context).showOptionsDialog(item);
-            return true;
+        // --- FIXED: Long-Press (Hold) ko hata diya ---
+        // --- FIXED: Ab Three-Dots (⋮) par click karne se options khulenge ---
+        holder.btnMenu.setOnClickListener(v -> {
+            if (context instanceof MainActivity) {
+                ((MainActivity) context).showOptionsDialog(item);
+            }
         });
 
+        // Thumbnail set karne ka logic
         if (item.path != null) {
             try {
                 Bitmap b = ThumbnailUtils.getPdfThumbnail(context, Uri.parse(item.path));
@@ -73,10 +78,13 @@ public class StudyAdapter extends RecyclerView.Adapter<StudyAdapter.ViewHolder> 
     public static class ViewHolder extends RecyclerView.ViewHolder {
         TextView name;
         ImageView img;
+        TextView btnMenu; // Three-dots variable
+
         public ViewHolder(View v) { 
             super(v); 
             name = v.findViewById(R.id.itemName);
             img = v.findViewById(R.id.itemThumbnail);
+            btnMenu = v.findViewById(R.id.btnMenu); // Card me se three-dots track karega
         }
     }
 }
