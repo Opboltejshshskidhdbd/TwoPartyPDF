@@ -2,24 +2,28 @@
 <androidx.cardview.widget.CardView 
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="110dp"
-    android:layout_height="120dp"
+    android:layout_width="128dp"
+    android:layout_height="140dp"
     android:layout_margin="6dp"
-    app:cardCornerRadius="10dp"
-    app:cardElevation="2dp">
+    app:cardCornerRadius="22dp"
+    app:cardElevation="6dp"
+    app:cardUseCompatPadding="true"
+    app:cardBackgroundColor="@color/white">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="8dp"
+        android:padding="10dp"
         android:gravity="center">
 
         <ImageView
             android:id="@+id/itemThumbnail"
-            android:layout_width="45dp"
-            android:layout_height="55dp"
+            android:layout_width="62dp"
+            android:layout_height="70dp"
             android:scaleType="centerCrop"
+            android:background="@drawable/bg_thumbnail"
+            android:padding="8dp"
             android:src="@android:drawable/ic_menu_gallery" />
 
         <TextView
@@ -31,7 +35,7 @@
             android:maxLines="1"
             android:ellipsize="end"
             android:textStyle="bold"
-            android:textColor="#333333"
+            android:textColor="@color/text_main"
             android:gravity="center" />
 
         <TextView
@@ -39,7 +43,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="10sp"
-            android:textColor="#2196F3"
+            android:textColor="@color/brand_blue"
+            android:background="@drawable/bg_page_chip"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
             android:text="Page: 1" />
     </LinearLayout>
 </androidx.cardview.widget.CardView>
