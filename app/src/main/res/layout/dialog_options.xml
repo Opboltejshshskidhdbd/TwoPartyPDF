@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:padding="20dp"
+    android:padding="22dp"
     android:background="#FFFFFF">
 
     <TextView
@@ -11,9 +11,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Options"
-        android:textSize="18sp"
+        android:textSize="20sp"
         android:textStyle="bold"
-        android:textColor="#1A1A1A"
+        android:textColor="@color/text_main"
         android:layout_marginBottom="16dp" />
 
     <TextView
@@ -22,11 +22,11 @@
         android:layout_height="wrap_content"
         android:text="✍️  Rename Item"
         android:textSize="16sp"
-        android:textColor="#2196F3"
-        android:background="?android:attr/selectableItemBackground"
+        android:textColor="@color/brand_blue"
+        android:background="@drawable/bg_dialog_option"
         android:clickable="true"
         android:focusable="true"
-        android:padding="14dp" />
+        android:padding="16dp" />
 
     <TextView
         android:id="@+id/btnDelete"
@@ -34,10 +34,10 @@
         android:layout_height="wrap_content"
         android:text="🗑️  Delete Permanently"
         android:textSize="16sp"
-        android:textColor="#FF3B30"
-        android:background="?android:attr/selectableItemBackground"
+        android:textColor="#DC2626"
+        android:background="@drawable/bg_dialog_delete"
         android:clickable="true"
         android:focusable="true"
-        android:padding="14dp"
+        android:padding="16dp"
         android:layout_marginTop="4dp" />
 </LinearLayout>
