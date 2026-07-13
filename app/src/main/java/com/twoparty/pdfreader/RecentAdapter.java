@@ -1,5 +1,6 @@
 package com.twoparty.pdfreader;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -32,9 +33,16 @@ public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder
     public void onBindViewHolder(ViewHolder holder, int position) {
         StudyItem item = items.get(position);
         holder.name.setText(item.name);
-        
+
         int lastPage = dbHelper.getLastPage(item.id);
-        holder.pageInfo.setText("Page: " + (lastPage + 1));
+        int pageCount = 0;
+        if (item.path != null) {
+            pageCount = ThumbnailUtils.getPdfPageCount(context, Uri.parse(item.path));
+        }
+        String pageText = pageCount > 0
+                ? "Page " + (lastPage + 1) + "/" + pageCount
+                : "Page " + (lastPage + 1);
+        holder.pageInfo.setText(pageText);
 
         holder.itemView.setOnClickListener(v -> {
             Intent i = new Intent(context, PdfViewActivity.class);
@@ -42,6 +50,8 @@ public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder
             i.putExtra("item_id", item.id);
             context.startActivity(i);
         });
+
+        holder.btnInfo.setOnClickListener(v -> showPdfInfoDialog(item.name, pageText));
 
         if (item.path != null) {
             try {
@@ -54,19 +64,34 @@ public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder
         }
     }
 
+    private void showPdfInfoDialog(String name, String pageText) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        View dialogView = LayoutInflater.from(context).inflate(R.layout.dialog_pdf_info, null);
+        builder.setView(dialogView);
+
+        TextView infoName = dialogView.findViewById(R.id.infoName);
+        TextView infoPage = dialogView.findViewById(R.id.infoPage);
+        infoName.setText("Name: " + name);
+        infoPage.setText(pageText);
+
+        AlertDialog dialog = builder.create();
+        dialog.show();
+    }
+
     @Override
-    public int getItemCount() { 
-        return items.size(); 
+    public int getItemCount() {
+        return items.size();
     }
 
     public static class ViewHolder extends RecyclerView.ViewHolder {
-        TextView name, pageInfo;
+        TextView name, pageInfo, btnInfo;
         ImageView img;
-        public ViewHolder(View v) { 
-            super(v); 
-            name = v.findViewById(R.id.itemName); 
+        public ViewHolder(View v) {
+            super(v);
+            name = v.findViewById(R.id.itemName);
             img = v.findViewById(R.id.itemThumbnail);
             pageInfo = v.findViewById(R.id.itemPageInfo);
+            btnInfo = v.findViewById(R.id.btnInfo);
         }
     }
 }

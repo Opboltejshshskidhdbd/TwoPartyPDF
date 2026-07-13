@@ -31,4 +31,17 @@ public class ThumbnailUtils {
         }
         return null;
     }
+    public static int getPdfPageCount(Context context, Uri uri) {
+        try (ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(uri, "r")) {
+            if (fd != null) {
+                PdfRenderer renderer = new PdfRenderer(fd);
+                int pageCount = renderer.getPageCount();
+                renderer.close();
+                return pageCount;
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return 0;
+    }
 }

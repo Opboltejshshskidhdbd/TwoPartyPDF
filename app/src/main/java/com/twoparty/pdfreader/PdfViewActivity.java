@@ -1,10 +1,13 @@
 package com.twoparty.pdfreader;
 
-import android.graphics.Color;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.view.View;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import com.github.barteksc.pdfviewer.PDFView;
@@ -13,6 +16,10 @@ import com.github.barteksc.pdfviewer.util.FitPolicy;
 public class PdfViewActivity extends AppCompatActivity {
     private DBHelper dbHelper;
     private int itemId;
+    private final Handler overlayHandler = new Handler(Looper.getMainLooper());
+    private View topScrim;
+    private TextView pdfTitle;
+    private final Runnable hideOverlayRunnable = () -> setOverlayVisible(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -21,7 +28,8 @@ public class PdfViewActivity extends AppCompatActivity {
         dbHelper = new DBHelper(this);
 
         PDFView pdfView = findViewById(R.id.pdfView);
-        TextView pdfTitle = findViewById(R.id.pdfTitle);
+        topScrim = findViewById(R.id.pdfTopScrim);
+        pdfTitle = findViewById(R.id.pdfTitle);
         pdfView.setBackgroundColor(Color.TRANSPARENT);
 
         String uriString = getIntent().getStringExtra("pdf_uri");
@@ -35,7 +43,7 @@ public class PdfViewActivity extends AppCompatActivity {
         if (uriString != null) {
             Uri uri = Uri.parse(uriString);
             String displayName = getDisplayName(uri);
-            pdfTitle.setText(displayName);
+            showOverlay(displayName);
             pdfView.fromUri(uri)
                 .defaultPage(savedPage)
                 .enableSwipe(true)
@@ -43,17 +51,36 @@ public class PdfViewActivity extends AppCompatActivity {
                 .pageSnap(true)
                 .pageFling(true)
                 .autoSpacing(false)
-                .spacing(10)
+                .spacing(0)
                 .nightMode(false)
                 .pageFitPolicy(FitPolicy.WIDTH)
                 .onPageChange((page, pageCount) -> {
                     if (itemId != -1) {
                         dbHelper.updateHistory(itemId, page);
                     }
-                    pdfTitle.setText(displayName + "  •  " + (page + 1) + "/" + pageCount);
+                    showOverlay(displayName + "  •  " + (page + 1) + "/" + pageCount);
                 })
                 .load();
         }
+    }
+
+    private void showOverlay(String title) {
+        pdfTitle.setText(title);
+        setOverlayVisible(true);
+        overlayHandler.removeCallbacks(hideOverlayRunnable);
+        overlayHandler.postDelayed(hideOverlayRunnable, 1800);
+    }
+
+    private void setOverlayVisible(boolean visible) {
+        float alpha = visible ? 1f : 0f;
+        topScrim.animate().alpha(alpha).setDuration(180).start();
+        pdfTitle.animate().alpha(alpha).setDuration(180).start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        overlayHandler.removeCallbacks(hideOverlayRunnable);
+        super.onDestroy();
     }
 
     private String getDisplayName(Uri uri) {

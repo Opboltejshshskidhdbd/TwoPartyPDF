@@ -127,13 +127,25 @@ public class MainActivity extends AppCompatActivity {
 
     // --- MODERN ACTION CHOICE DIALOG ---
     private void showAddOptionsDialog() {
-        String[] opts = {"📁  Naya Folder Banayein", "📚  Nayi PDF Add Karein"};
-        new AlertDialog.Builder(this)
-            .setTitle("➕ Add to Library")
-            .setItems(opts, (dialog, id) -> {
-                if (id == 0) showCreateFolderDialog(); 
-                else openFilePicker();
-            }).show();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_add_options, null);
+        builder.setView(dialogView);
+
+        AlertDialog dialog = builder.create();
+        TextView btnCreateFolder = dialogView.findViewById(R.id.btnCreateFolder);
+        TextView btnAddPdf = dialogView.findViewById(R.id.btnAddPdf);
+
+        btnCreateFolder.setOnClickListener(v -> {
+            dialog.dismiss();
+            showCreateFolderDialog();
+        });
+
+        btnAddPdf.setOnClickListener(v -> {
+            dialog.dismiss();
+            openFilePicker();
+        });
+
+        dialog.show();
     }
 
     private void openFilePicker() {
@@ -146,14 +158,16 @@ public class MainActivity extends AppCompatActivity {
     // --- FIXED FOLDER CREATION WITH XML PADDING ---
     private void showCreateFolderDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("📁 New Folder");
-
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_input, null);
-        final EditText input = view.findViewById(R.id.dialogEditText);
-        input.setHint("Folder ka naam likhein...");
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_create_folder, null);
+        final EditText input = view.findViewById(R.id.folderNameInput);
+        TextView btnCancel = view.findViewById(R.id.btnCancelFolder);
+        TextView btnCreate = view.findViewById(R.id.btnCreateFolderConfirm);
         builder.setView(view);
 
-        builder.setPositiveButton("Create", (d, w) -> {
+        AlertDialog dialog = builder.create();
+
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        btnCreate.setOnClickListener(v -> {
             String folderName = input.getText().toString().trim();
             if (TextUtils.isEmpty(folderName)) {
                 Toast.makeText(MainActivity.this, "Khaali folder nahi ban sakta! ❌", Toast.LENGTH_LONG).show();
@@ -161,10 +175,11 @@ public class MainActivity extends AppCompatActivity {
                 dbHelper.insertItem(folderName, null, currentFolderId);
                 updateUI();
                 Toast.makeText(MainActivity.this, "Folder ready! 🚀", Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
             }
         });
-        builder.setNegativeButton("Cancel", null);
-        builder.show();
+
+        dialog.show();
     }
 
     public void openFolder(int id, String name) {
