@@ -8,7 +8,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.VideoView;
 import androidx.appcompat.app.AppCompatActivity;
 import com.github.barteksc.pdfviewer.PDFView;
 import com.github.barteksc.pdfviewer.util.FitPolicy;
@@ -26,6 +28,15 @@ public class PdfViewActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_pdf_view);
         dbHelper = new DBHelper(this);
+
+        BackgroundUtils.apply(
+            this,
+            findViewById(R.id.pdfRoot),
+            (ImageView) findViewById(R.id.pdfCustomBackgroundImage),
+            (VideoView) findViewById(R.id.pdfCustomBackgroundVideo),
+            findViewById(R.id.pdfBackgroundSoftOverlay),
+            true
+        );
 
         PDFView pdfView = findViewById(R.id.pdfView);
         topScrim = findViewById(R.id.pdfTopScrim);
