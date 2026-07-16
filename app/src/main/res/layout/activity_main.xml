@@ -11,11 +11,11 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:text="My Study Library"
-        android:textSize="30sp"
+        android:textSize="28sp"
         android:fontFamily="sans-serif-black"
         android:textColor="@color/text_main"
         android:letterSpacing="-0.02"
-        android:layout_marginTop="30dp"
+        android:layout_marginTop="24dp"
         android:layout_marginStart="22dp"
         android:layout_marginEnd="22dp"
         app:layout_constraintTop_toTopOf="parent"
@@ -26,10 +26,10 @@
         android:id="@+id/subtitle"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:text="Organize folders, continue reading, and open PDFs beautifully."
-        android:textSize="14sp"
+        android:text="Your clean space for PDFs and study folders."
+        android:textSize="13sp"
         android:textColor="@color/text_muted"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
         app:layout_constraintTop_toBottomOf="@id/header"
         app:layout_constraintStart_toStartOf="@id/header"
         app:layout_constraintEnd_toEndOf="@id/header" />
@@ -45,15 +45,15 @@
         android:background="@drawable/bg_section_pill"
         android:paddingHorizontal="14dp"
         android:paddingVertical="7dp"
-        android:layout_marginTop="22dp"
+        android:layout_marginTop="14dp"
         app:layout_constraintTop_toBottomOf="@id/subtitle"
         app:layout_constraintStart_toStartOf="@id/header" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recentRecyclerView"
         android:layout_width="0dp"
-        android:layout_height="150dp"
-        android:layout_marginTop="10dp"
+        android:layout_height="124dp"
+        android:layout_marginTop="6dp"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
         android:clipToPadding="false"
@@ -61,6 +61,18 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/recentTitle" />
+
+    <View
+        android:id="@+id/sectionDivider"
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_marginStart="22dp"
+        android:layout_marginEnd="22dp"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/bg_section_divider"
+        app:layout_constraintTop_toBottomOf="@id/recentRecyclerView"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <TextView
         android:id="@+id/allFilesTitle"
@@ -73,17 +85,17 @@
         android:background="@drawable/bg_section_pill"
         android:paddingHorizontal="14dp"
         android:paddingVertical="7dp"
-        android:layout_marginTop="18dp"
-        app:layout_constraintTop_toBottomOf="@id/recentRecyclerView"
+        android:layout_marginTop="8dp"
+        app:layout_constraintTop_toBottomOf="@id/sectionDivider"
         app:layout_constraintStart_toStartOf="@id/header" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerView"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
-        android:paddingTop="2dp"
-        android:paddingBottom="96dp"
+        android:layout_marginTop="6dp"
+        android:paddingTop="0dp"
+        android:paddingBottom="88dp"
         android:clipToPadding="false"
         app:layout_constraintTop_toBottomOf="@id/allFilesTitle"
         app:layout_constraintBottom_toBottomOf="parent"

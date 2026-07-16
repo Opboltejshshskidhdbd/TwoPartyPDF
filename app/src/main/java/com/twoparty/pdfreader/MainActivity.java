@@ -201,9 +201,11 @@ public class MainActivity extends AppCompatActivity {
         if (recentItems.isEmpty()) {
             findViewById(R.id.recentTitle).setVisibility(View.GONE);
             recentRecyclerView.setVisibility(View.GONE);
+            findViewById(R.id.sectionDivider).setVisibility(View.GONE);
         } else {
             findViewById(R.id.recentTitle).setVisibility(View.VISIBLE);
             recentRecyclerView.setVisibility(View.VISIBLE);
+            findViewById(R.id.sectionDivider).setVisibility(View.VISIBLE);
             
             recentAdapter = new RecentAdapter(this, recentItems, dbHelper);
             recentRecyclerView.setAdapter(recentAdapter);
