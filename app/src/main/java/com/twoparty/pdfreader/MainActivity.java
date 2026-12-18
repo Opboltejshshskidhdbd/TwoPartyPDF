@@ -32,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.tasks.Task;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -135,7 +136,9 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                 result -> {
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                         try {
-                            GoogleSignInAccount acct = GoogleSignIn.getSignedInAccountFromIntent(result.getData()).getSignInAccount();
+                            Task<GoogleSignInAccount> signInTask =
+                                    GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+                            GoogleSignInAccount acct = signInTask.isSuccessful() ? signInTask.getResult() : null;
                             if (acct != null) {
                                 driveSync.setListener(syncListener);
                                 String accountName = acct.getAccount() != null && acct.getAccount().name != null
