@@ -94,12 +94,21 @@
     <string name="cd_empty_illustration">Empty library illustration</string>
     <string name="cd_thumbnail">Cover preview</string>
     <string name="cd_add">Add to library</string>
+    <string name="cd_cloud">Cloud backup and restore</string>
 
     <!-- Google Sign-In & Drive backup -->
     <string name="sign_in">Sign in with Google</string>
     <string name="sign_out">Sign out</string>
     <string name="signed_in_as">Signed in as %1$s</string>
     <string name="not_signed_in">Not signed in</string>
+    <string name="cloud_sheet_title">Cloud backup</string>
+    <string name="cloud_sheet_body">Keep your library safe in Google Drive, so it survives a reinstall.</string>
+    <string name="cloud_sheet_note">Backups only store your library list and reading progress. The PDF files themselves stay on this device.</string>
+    <string name="option_backup">Back up to Google Drive</string>
+    <string name="option_backup_desc">Save folders and reading progress now</string>
+    <string name="option_restore">Restore from Google Drive</string>
+    <string name="option_restore_desc">Replace this library with the last backup</string>
+    <string name="drive_restore_warning">Restoring replaces the library on this device with the backup from Google Drive. Your local changes are lost.</string>
     <string name="drive_backup">Back up library to Google Drive</string>
     <string name="drive_restore">Restore from Google Drive</string>
     <string name="drive_backing_up">Backing up to Drive…</string>
@@ -110,5 +119,8 @@
     <string name="drive_restore_failed">Restore failed: %1$s</string>
     <string name="drive_no_backup">No backup found on Google Drive</string>
     <string name="drive_signed_out">Please sign in to back up or restore</string>
-    <string name="drive_client_id_placeholder">REPLACE_ME_WITH_YOUR_GOOGLE_WEB_CLIENT_ID</string>
+    <string name="drive_sign_in_failed">Sign-in failed: %1$s</string>
+    <string name="drive_no_token">Google did not return an access token for Google Drive</string>
+    <string name="drive_consent_cancelled">Drive permission was not granted</string>
+    <string name="drive_invalid_backup">That backup file could not be read</string>
 </resources>
