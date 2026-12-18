@@ -5,97 +5,159 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * SQLite storage for folders, books and reading progress.
+ */
 public class DBHelper extends SQLiteOpenHelper {
-    public static final String DB_NAME = "StudyOrganizer.db";
-    public static final String TABLE_NAME = "items";
-    public static final String TABLE_HISTORY = "history";
 
-    public DBHelper(Context context) { 
-        super(context, DB_NAME, null, 2);
+    private static final String DB_NAME = "StudyOrganizer.db";
+    private static final int DB_VERSION = 3;
+
+    private static final String TABLE_ITEMS = "items";
+    private static final String TABLE_HISTORY = "history";
+
+    private static final String COL_ID = "ID";
+    private static final String COL_NAME = "NAME";
+    private static final String COL_PATH = "PATH";
+    private static final String COL_PARENT_ID = "PARENT_ID";
+    private static final String COL_ITEM_ID = "ITEM_ID";
+    private static final String COL_LAST_PAGE = "LAST_PAGE";
+    private static final String COL_TIMESTAMP = "TIMESTAMP";
+
+    public DBHelper(Context context) {
+        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
     }
 
     @Override
     public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE " + TABLE_NAME + " (ID INTEGER PRIMARY KEY AUTOINCREMENT, NAME TEXT, PATH TEXT, PARENT_ID INTEGER)");
-        db.execSQL("CREATE TABLE " + TABLE_HISTORY + " (ID INTEGER PRIMARY KEY AUTOINCREMENT, ITEM_ID INTEGER UNIQUE, LAST_PAGE INTEGER, TIMESTAMP LONG)");
+        db.execSQL("CREATE TABLE " + TABLE_ITEMS + " ("
+                + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + COL_NAME + " TEXT NOT NULL, "
+                + COL_PATH + " TEXT, "
+                + COL_PARENT_ID + " INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE TABLE " + TABLE_HISTORY + " ("
+                + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + COL_ITEM_ID + " INTEGER NOT NULL UNIQUE, "
+                + COL_LAST_PAGE + " INTEGER NOT NULL DEFAULT 1, "
+                + COL_TIMESTAMP + " INTEGER NOT NULL DEFAULT 0)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_parent ON " + TABLE_ITEMS + " (" + COL_PARENT_ID + ")");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_HISTORY + " (ID INTEGER PRIMARY KEY AUTOINCREMENT, ITEM_ID INTEGER UNIQUE, LAST_PAGE INTEGER, TIMESTAMP LONG)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS " + TABLE_HISTORY + " ("
+                    + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + COL_ITEM_ID + " INTEGER NOT NULL UNIQUE, "
+                    + COL_LAST_PAGE + " INTEGER NOT NULL DEFAULT 1, "
+                    + COL_TIMESTAMP + " INTEGER NOT NULL DEFAULT 0)");
         }
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_parent ON " + TABLE_ITEMS + " (" + COL_PARENT_ID + ")");
     }
 
     public long insertItem(String name, String path, int parentId) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put("NAME", name);
-        cv.put("PATH", path);
-        cv.put("PARENT_ID", parentId);
-        return db.insert(TABLE_NAME, null, cv);
+        ContentValues values = new ContentValues();
+        values.put(COL_NAME, name);
+        values.put(COL_PATH, path);
+        values.put(COL_PARENT_ID, parentId);
+        return getWritableDatabase().insertOrThrow(TABLE_ITEMS, null, values);
     }
 
-    public void updateItemName(int id, String newName) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put("NAME", newName);
-        db.update(TABLE_NAME, cv, "ID = ?", new String[]{String.valueOf(id)});
+    public void updateItemName(int id, String name) {
+        ContentValues values = new ContentValues();
+        values.put(COL_NAME, name);
+        getWritableDatabase().update(TABLE_ITEMS, values, COL_ID + " = ?", new String[]{String.valueOf(id)});
     }
 
+    /** Direct children of a folder, folders first and each group alphabetically. */
     public List<StudyItem> getItemsInFolder(int parentId) {
-        List<StudyItem> list = new ArrayList<>();
-        SQLiteDatabase db = this.getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT * FROM items WHERE PARENT_ID = ?", new String[]{String.valueOf(parentId)});
-        if (c.moveToFirst()) {
-            do { 
-                list.add(new StudyItem(c.getInt(0), c.getString(1), c.getString(2), c.getInt(3)));
-            } while (c.moveToNext());
+        List<StudyItem> items = new ArrayList<>();
+        String order = "CASE WHEN " + COL_PATH + " IS NULL THEN 0 ELSE 1 END, " + COL_NAME + " COLLATE NOCASE ASC";
+        try (Cursor cursor = getReadableDatabase().query(TABLE_ITEMS,
+                new String[]{COL_ID, COL_NAME, COL_PATH, COL_PARENT_ID},
+                COL_PARENT_ID + " = ?",
+                new String[]{String.valueOf(parentId)},
+                null, null, order)) {
+            while (cursor.moveToNext()) {
+                items.add(readItem(cursor));
+            }
         }
-        c.close();
-        return list;
+        return items;
     }
 
-    public void deleteItem(int id) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        db.delete(TABLE_NAME, "ID = ?", new String[]{String.valueOf(id)});
-        db.delete(TABLE_HISTORY, "ITEM_ID = ?", new String[]{String.valueOf(id)});
+    /** Most recently read books, newest first. */
+    public List<StudyItem> getRecentItems() {
+        List<StudyItem> items = new ArrayList<>();
+        String query = "SELECT i." + COL_ID + ", i." + COL_NAME + ", i." + COL_PATH + ", i." + COL_PARENT_ID
+                + ", h." + COL_LAST_PAGE
+                + " FROM " + TABLE_HISTORY + " h INNER JOIN " + TABLE_ITEMS + " i ON i." + COL_ID + " = h." + COL_ITEM_ID
+                + " ORDER BY h." + COL_TIMESTAMP + " DESC LIMIT 12";
+        try (Cursor cursor = getReadableDatabase().rawQuery(query, null)) {
+            while (cursor.moveToNext()) {
+                items.add(readItem(cursor));
+            }
+        }
+        return items;
+    }
+
+    /** Deletes an item, every descendant folder and all related reading history. */
+    public void deleteItemRecursive(int id) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            deleteSubtree(db, id);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private void deleteSubtree(SQLiteDatabase db, int id) {
+        List<Integer> childIds = new ArrayList<>();
+        try (Cursor cursor = db.query(TABLE_ITEMS, new String[]{COL_ID},
+                COL_PARENT_ID + " = ?", new String[]{String.valueOf(id)}, null, null, null)) {
+            while (cursor.moveToNext()) {
+                childIds.add(cursor.getInt(0));
+            }
+        }
+        for (Integer childId : childIds) {
+            deleteSubtree(db, childId);
+        }
+        db.delete(TABLE_HISTORY, COL_ITEM_ID + " = ?", new String[]{String.valueOf(id)});
+        db.delete(TABLE_ITEMS, COL_ID + " = ?", new String[]{String.valueOf(id)});
     }
 
     public void updateHistory(int itemId, int page) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put("ITEM_ID", itemId);
-        cv.put("LAST_PAGE", page);
-        cv.put("TIMESTAMP", System.currentTimeMillis());
-        db.insertWithOnConflict(TABLE_HISTORY, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        ContentValues values = new ContentValues();
+        values.put(COL_ITEM_ID, itemId);
+        values.put(COL_LAST_PAGE, Math.max(1, page));
+        values.put(COL_TIMESTAMP, System.currentTimeMillis());
+        getWritableDatabase().replace(TABLE_HISTORY, null, values);
     }
 
     public int getLastPage(int itemId) {
-        SQLiteDatabase db = this.getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT LAST_PAGE FROM history WHERE ITEM_ID = ?", new String[]{String.valueOf(itemId)});
-        int page = 0;
-        if (c.moveToFirst()) {
-            page = c.getInt(0);
+        try (Cursor cursor = getReadableDatabase().query(TABLE_HISTORY,
+                new String[]{COL_LAST_PAGE},
+                COL_ITEM_ID + " = ?",
+                new String[]{String.valueOf(itemId)},
+                null, null, null)) {
+            if (cursor.moveToFirst()) {
+                return Math.max(1, cursor.getInt(0));
+            }
         }
-        c.close();
-        return page;
+        return 1;
     }
 
-    public List<StudyItem> getRecentItems() {
-        List<StudyItem> list = new ArrayList<>();
-        SQLiteDatabase db = this.getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT items.ID, items.NAME, items.PATH, items.PARENT_ID FROM history " +
-                "JOIN items ON history.ITEM_ID = items.ID ORDER BY history.TIMESTAMP DESC LIMIT 5", null);
-        if (c.moveToFirst()) {
-            do {
-                list.add(new StudyItem(c.getInt(0), c.getString(1), c.getString(2), c.getInt(3)));
-            } while (c.moveToNext());
-        }
-        c.close();
-        return list;
+    private StudyItem readItem(Cursor cursor) {
+        int id = cursor.getInt(0);
+        String name = cursor.getString(1);
+        String path = cursor.isNull(2) ? null : cursor.getString(2);
+        int parentId = cursor.getInt(3);
+        int lastPage = cursor.getColumnCount() > 4 && !cursor.isNull(4) ? cursor.getInt(4) : -1;
+        return new StudyItem(id, name, path, parentId, lastPage);
     }
 }

@@ -1,81 +1,61 @@
 package com.twoparty.pdfreader;
 
-import android.app.AlertDialog;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
+
+import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.ArrayList;
 import java.util.List;
 
-public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder> {
-    private List<StudyItem> items;
-    private Context context;
-    private DBHelper dbHelper;
+/**
+ * Horizontal strip of recently read books with cover previews.
+ */
+public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.RecentViewHolder> {
 
-    public RecentAdapter(Context context, List<StudyItem> items, DBHelper dbHelper) {
-        this.context = context;
-        this.items = items;
-        this.dbHelper = dbHelper;
+    public interface Listener {
+        void onOpen(StudyItem item);
+
+        void onInfo(StudyItem item);
+    }
+
+    private final List<StudyItem> items = new ArrayList<>();
+    private final Listener listener;
+
+    public RecentAdapter(Listener listener) {
+        this.listener = listener;
+    }
+
+    public void submitList(List<StudyItem> newItems) {
+        items.clear();
+        if (newItems != null) {
+            items.addAll(newItems);
+        }
+        notifyDataSetChanged();
+    }
+
+    @NonNull
+    @Override
+    public RecentViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_recent_card, parent, false);
+        return new RecentViewHolder(view);
     }
 
     @Override
-    public ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-        return new ViewHolder(LayoutInflater.from(context).inflate(R.layout.item_recent_card, parent, false));
-    }
-
-    @Override
-    public void onBindViewHolder(ViewHolder holder, int position) {
+    public void onBindViewHolder(@NonNull RecentViewHolder holder, int position) {
         StudyItem item = items.get(position);
-        holder.name.setText(item.name);
-
-        int lastPage = dbHelper.getLastPage(item.id);
-        int pageCount = 0;
-        if (item.path != null) {
-            pageCount = ThumbnailUtils.getPdfPageCount(context, Uri.parse(item.path));
-        }
-        String pageText = pageCount > 0
-                ? "Page " + (lastPage + 1) + "/" + pageCount
-                : "Page " + (lastPage + 1);
-        holder.pageInfo.setText(pageText);
-
-        holder.itemView.setOnClickListener(v -> {
-            Intent i = new Intent(context, PdfViewActivity.class);
-            i.putExtra("pdf_uri", item.path);
-            i.putExtra("item_id", item.id);
-            context.startActivity(i);
-        });
-
-        holder.btnInfo.setOnClickListener(v -> showPdfInfoDialog(item.name, pageText));
-
-        if (item.path != null) {
-            try {
-                Bitmap b = ThumbnailUtils.getPdfThumbnail(context, Uri.parse(item.path));
-                if (b != null) holder.img.setImageBitmap(b);
-                else holder.img.setImageResource(android.R.drawable.ic_menu_report_image);
-            } catch (Exception e) {
-                holder.img.setImageResource(android.R.drawable.ic_menu_report_image);
-            }
-        }
-    }
-
-    private void showPdfInfoDialog(String name, String pageText) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        View dialogView = LayoutInflater.from(context).inflate(R.layout.dialog_pdf_info, null);
-        builder.setView(dialogView);
-
-        TextView infoName = dialogView.findViewById(R.id.infoName);
-        TextView infoPage = dialogView.findViewById(R.id.infoPage);
-        infoName.setText("Name: " + name);
-        infoPage.setText(pageText);
-
-        AlertDialog dialog = builder.create();
-        dialog.show();
+        holder.name.setText(item.getName());
+        Uri uri = item.getPath() == null ? null : Uri.parse(item.getPath());
+        ThumbnailUtils.loadThumbnail(holder.itemView.getContext(), uri, holder.thumb);
+        ThumbnailUtils.loadPageChip(holder.itemView.getContext(), uri, item.getLastPage(), holder.page);
+        holder.itemView.setOnClickListener(v -> listener.onOpen(item));
+        holder.info.setOnClickListener(v -> listener.onInfo(item));
     }
 
     @Override
@@ -83,15 +63,19 @@ public class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder
         return items.size();
     }
 
-    public static class ViewHolder extends RecyclerView.ViewHolder {
-        TextView name, pageInfo, btnInfo;
-        ImageView img;
-        public ViewHolder(View v) {
-            super(v);
-            name = v.findViewById(R.id.itemName);
-            img = v.findViewById(R.id.itemThumbnail);
-            pageInfo = v.findViewById(R.id.itemPageInfo);
-            btnInfo = v.findViewById(R.id.btnInfo);
+    static class RecentViewHolder extends RecyclerView.ViewHolder {
+
+        final ImageView thumb;
+        final TextView name;
+        final TextView page;
+        final ImageButton info;
+
+        RecentViewHolder(@NonNull View itemView) {
+            super(itemView);
+            thumb = itemView.findViewById(R.id.imgThumb);
+            name = itemView.findViewById(R.id.txtName);
+            page = itemView.findViewById(R.id.txtPage);
+            info = itemView.findViewById(R.id.btnInfo);
         }
     }
 }

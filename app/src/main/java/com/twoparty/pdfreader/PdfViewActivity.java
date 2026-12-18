@@ -1,114 +1,153 @@
 package com.twoparty.pdfreader;
 
-import android.database.Cursor;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.provider.OpenableColumns;
-import android.view.View;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.VideoView;
-import androidx.appcompat.app.AppCompatActivity;
-import com.github.barteksc.pdfviewer.PDFView;
-import com.github.barteksc.pdfviewer.util.FitPolicy;
 
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import com.github.barteksc.pdfviewer.PDFView;
+
+/**
+ * Full screen PDF reader with page tracking and reading history.
+ */
 public class PdfViewActivity extends AppCompatActivity {
+
+    public static final String EXTRA_PDF_URI = "extra_pdf_uri";
+    public static final String EXTRA_ITEM_ID = "extra_item_id";
+    public static final String EXTRA_TITLE = "extra_title";
+
+    private PDFView pdfView;
+    private TextView titleView;
+    private TextView pageChip;
     private DBHelper dbHelper;
-    private int itemId;
-    private final Handler overlayHandler = new Handler(Looper.getMainLooper());
-    private View topScrim;
-    private TextView pdfTitle;
-    private final Runnable hideOverlayRunnable = () -> setOverlayVisible(false);
+
+    private Uri pdfUri;
+    private int itemId = -1;
+    private int pageCount = 0;
+    private int currentPage = 1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_pdf_view);
-        dbHelper = new DBHelper(this);
-
-        BackgroundUtils.apply(
-            this,
-            findViewById(R.id.pdfRoot),
-            (ImageView) findViewById(R.id.pdfCustomBackgroundImage),
-            (VideoView) findViewById(R.id.pdfCustomBackgroundVideo),
-            findViewById(R.id.pdfBackgroundSoftOverlay),
-            true
-        );
-
-        PDFView pdfView = findViewById(R.id.pdfView);
-        topScrim = findViewById(R.id.pdfTopScrim);
-        pdfTitle = findViewById(R.id.pdfTitle);
-        pdfView.setBackgroundColor(Color.TRANSPARENT);
-
-        String uriString = getIntent().getStringExtra("pdf_uri");
-        itemId = getIntent().getIntExtra("item_id", -1);
-
-        int savedPage = 0;
-        if (itemId != -1) {
-            savedPage = dbHelper.getLastPage(itemId);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        try {
+            setContentView(R.layout.activity_pdf_view);
+        } catch (Throwable error) {
+            // The bundled Pdfium native library does not support every ABI.
+            Toast.makeText(this, R.string.error_pdf_engine, Toast.LENGTH_LONG).show();
+            finish();
+            return;
         }
 
-        if (uriString != null) {
-            Uri uri = Uri.parse(uriString);
-            String displayName = getDisplayName(uri);
-            showOverlay(displayName);
-            pdfView.fromUri(uri)
-                .defaultPage(savedPage)
+        dbHelper = new DBHelper(this);
+        pdfUri = getIntent().getParcelableExtra(EXTRA_PDF_URI);
+        itemId = getIntent().getIntExtra(EXTRA_ITEM_ID, -1);
+        String name = getIntent().getStringExtra(EXTRA_TITLE);
+
+        pdfView = findViewById(R.id.pdfView);
+        titleView = findViewById(R.id.txtPdfTitle);
+        pageChip = findViewById(R.id.txtPageChip);
+
+        ImageButton back = findViewById(R.id.btnPdfBack);
+        back.setOnClickListener(v -> finish());
+
+        titleView.setText(name == null || name.trim().isEmpty()
+                ? getString(R.string.reader_title_fallback) : name);
+
+        applyWindowInsets();
+        applyBackground();
+        updatePageChip(1, 0);
+
+        if (pdfUri == null) {
+            Toast.makeText(this, R.string.error_file_unavailable, Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
+
+        loadDocument();
+    }
+
+    private void applyWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.pdfRoot), (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+    }
+
+    private void applyBackground() {
+        ImageView backgroundImage = findViewById(R.id.bgImage);
+        VideoView backgroundVideo = findViewById(R.id.bgVideo);
+        android.view.View overlay = findViewById(R.id.bgOverlay);
+        BackgroundUtils.applyReader(this, backgroundImage, backgroundVideo, overlay);
+    }
+
+    private void loadDocument() {
+        int lastPage = itemId > 0 ? dbHelper.getLastPage(itemId) : 1;
+
+        pdfView.fromUri(pdfUri)
                 .enableSwipe(true)
-                .swipeHorizontal(true)
-                .pageSnap(true)
-                .pageFling(true)
-                .autoSpacing(false)
-                .spacing(0)
-                .nightMode(false)
-                .pageFitPolicy(FitPolicy.WIDTH)
-                .onPageChange((page, pageCount) -> {
-                    if (itemId != -1) {
-                        dbHelper.updateHistory(itemId, page);
+                .enableAnnotationRendering(false)
+                .spacing(10)
+                .defaultPage(Math.max(0, lastPage - 1))
+                .onLoad(numberOfPages -> {
+                    pageCount = numberOfPages;
+                    int target = Math.min(Math.max(0, lastPage - 1), Math.max(0, numberOfPages - 1));
+                    if (target > 0) {
+                        pdfView.jumpTo(target);
                     }
-                    showOverlay(displayName + "  •  " + (page + 1) + "/" + pageCount);
+                    currentPage = target + 1;
+                    updatePageChip(currentPage, pageCount);
+                    saveProgress();
+                })
+                .onPageChange((page, numberOfPages) -> {
+                    pageCount = numberOfPages;
+                    currentPage = page + 1;
+                    updatePageChip(currentPage, pageCount);
+                    saveProgress();
+                })
+                .onError(error -> {
+                    Toast.makeText(this, R.string.error_file_unavailable, Toast.LENGTH_LONG).show();
+                    finish();
                 })
                 .load();
+    }
+
+    private void updatePageChip(int page, int total) {
+        if (total > 0) {
+            pageChip.setText(getString(R.string.reader_page_indicator, page, total));
+        } else {
+            pageChip.setText(getString(R.string.reader_page_indicator, page, page));
         }
     }
 
-    private void showOverlay(String title) {
-        pdfTitle.setText(title);
-        setOverlayVisible(true);
-        overlayHandler.removeCallbacks(hideOverlayRunnable);
-        overlayHandler.postDelayed(hideOverlayRunnable, 1800);
+    private void saveProgress() {
+        if (itemId > 0) {
+            dbHelper.updateHistory(itemId, currentPage);
+        }
     }
 
-    private void setOverlayVisible(boolean visible) {
-        float alpha = visible ? 1f : 0f;
-        topScrim.animate().alpha(alpha).setDuration(180).start();
-        pdfTitle.animate().alpha(alpha).setDuration(180).start();
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveProgress();
     }
 
     @Override
     protected void onDestroy() {
-        overlayHandler.removeCallbacks(hideOverlayRunnable);
-        super.onDestroy();
-    }
-
-    private String getDisplayName(Uri uri) {
-        String fallback = "Reading PDF";
-        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (index != -1) {
-                    String name = cursor.getString(index);
-                    if (name != null && !name.trim().isEmpty()) {
-                        return name;
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-            // Keep the viewer clean even if a content provider does not expose a title.
+        if (dbHelper != null) {
+            dbHelper.close();
         }
-        return fallback;
+        super.onDestroy();
     }
 }

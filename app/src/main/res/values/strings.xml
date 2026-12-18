@@ -1,3 +1,97 @@
 <resources>
-    <string name="app_name">TWOPARTYPDF</string>
+    <string name="app_name">TwoPartyPDF</string>
+
+    <!-- Library screen -->
+    <string name="library_title">Study Library</string>
+    <string name="library_subtitle">Your PDFs and study folders, sorted your way.</string>
+    <string name="section_recent">Recently Read</string>
+    <string name="section_library">Folders &amp; Books</string>
+    <string name="breadcrumb_separator">›</string>
+
+    <!-- Empty states -->
+    <string name="empty_title">Your library is empty</string>
+    <string name="empty_body">Add a PDF to start reading, or create a folder to keep books organised.</string>
+    <string name="empty_cta">Add your first PDF</string>
+    <string name="folder_empty_title">This folder is empty</string>
+    <string name="folder_empty_body">Add a PDF or a subfolder to fill it up.</string>
+
+    <!-- Actions -->
+    <string name="action_add">Add</string>
+    <string name="action_settings">Background &amp; themes</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_create">Create</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_rename">Rename</string>
+
+    <!-- Add sheet -->
+    <string name="add_sheet_title">Add to library</string>
+    <string name="add_sheet_body">Bring in a PDF, or start a new folder for a subject.</string>
+    <string name="option_add_pdf">Add a PDF</string>
+    <string name="option_add_pdf_desc">Pick a document from this device</string>
+    <string name="option_create_folder">New folder</string>
+    <string name="option_create_folder_desc">Group books by subject</string>
+
+    <!-- Item options -->
+    <string name="options_sheet_title">Item options</string>
+    <string name="option_rename">Rename</string>
+    <string name="option_rename_desc">Give this item a new name</string>
+    <string name="option_delete">Delete from library</string>
+    <string name="option_delete_desc">The file itself stays on your device</string>
+
+    <!-- Rename / folder / delete dialogs -->
+    <string name="rename_title">Rename item</string>
+    <string name="rename_hint">New name</string>
+    <string name="folder_title">New folder</string>
+    <string name="folder_hint">Folder name</string>
+    <string name="folder_body">Give your study folder a clear name.</string>
+    <string name="delete_title">Delete this item?</string>
+    <string name="delete_message">“%1$s” will be removed from your library. The original file stays on your device.</string>
+    <string name="delete_folder_message">“%1$s” and everything inside it will be removed from your library. Your files stay on the device.</string>
+
+    <!-- Background studio -->
+    <string name="background_title">Background Studio</string>
+    <string name="background_body">Pick a theme, or use your own wallpaper.</string>
+    <string name="theme_clean">Clean Professional</string>
+    <string name="theme_anime">Anime Dusk</string>
+    <string name="theme_aurora">Aurora Glow</string>
+    <string name="theme_ocean">Soft Ocean</string>
+    <string name="theme_custom">Custom wallpaper</string>
+    <string name="action_add_wallpaper">Add custom wallpaper</string>
+    <string name="switch_same_background">Use the same background in the reader</string>
+
+    <!-- Feedback -->
+    <string name="toast_renamed">Renamed to “%1$s”</string>
+    <string name="toast_name_empty">Name can’t be empty</string>
+    <string name="toast_folder_created">Folder “%1$s” created</string>
+    <string name="toast_deleted">Removed from your library</string>
+    <string name="toast_theme_applied">Theme applied</string>
+    <string name="toast_wallpaper_applied">Wallpaper applied</string>
+    <string name="toast_pdf_added">“%1$s” added</string>
+    <string name="error_file_unavailable">That PDF can’t be opened. It may have been moved or deleted.</string>
+    <string name="error_pdf_engine">This device can’t run the PDF engine. Try it on an ARM phone.</string>
+    <string name="error_no_picker">No app on this device can pick that file</string>
+
+    <!-- Reader -->
+    <string name="reader_title_fallback">Reading PDF</string>
+    <string name="reader_back">Back to library</string>
+    <string name="reader_page_indicator">%1$d / %2$d</string>
+    <string name="recent_page_known">Page %1$d/%2$d</string>
+    <string name="recent_page_unknown">Page %1$d</string>
+    <string name="pdf_info_title">Document info</string>
+    <string name="pdf_info_name">Name: %1$s</string>
+
+    <!-- Item metadata -->
+    <string name="item_type_folder">Folder</string>
+    <string name="item_type_pdf">PDF document</string>
+
+    <!-- Accessibility -->
+    <string name="cd_settings">Background and themes</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_info">Show details</string>
+    <string name="cd_folder">Folder</string>
+    <string name="cd_pdf">PDF document</string>
+    <string name="cd_empty_illustration">Empty library illustration</string>
+    <string name="cd_thumbnail">Cover preview</string>
+    <string name="cd_add">Add to library</string>
 </resources>

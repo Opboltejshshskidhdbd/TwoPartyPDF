@@ -1,327 +1,502 @@
 package com.twoparty.pdfreader;
 
-import android.Manifest;
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
-import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.CheckBox;
-import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Stack;
 
-public class MainActivity extends AppCompatActivity {
-    private static final int PICK_PDF_FILE = 2;
-    private static final int PICK_BACKGROUND_FILE = 3;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
+
+/**
+ * Library screen: folders, books, recently read and background settings.
+ */
+public class MainActivity extends AppCompatActivity implements StudyAdapter.Listener, RecentAdapter.Listener {
+
+    private static final String STATE_FOLDER_ID = "state_folder_id";
+    private static final String STATE_FOLDER_NAME = "state_folder_name";
+    private static final String STATE_FOLDER_STACK = "state_folder_stack";
+    private static final String STATE_NAME_STACK = "state_name_stack";
+
     private DBHelper dbHelper;
-    private RecyclerView recyclerView;
-    private RecyclerView recentRecyclerView;
-    private StudyAdapter adapter;
+    private StudyAdapter libraryAdapter;
     private RecentAdapter recentAdapter;
+
+    private TextView header;
+    private TextView subtitle;
+    private TextView libraryTitle;
+    private TextView emptyTitle;
+    private TextView emptyBody;
+    private View emptyState;
+    private View recentSection;
+    private ImageButton btnUp;
+    private MaterialButton btnEmptyAction;
+
+    private final Deque<Integer> folderStack = new ArrayDeque<>();
+    private final Deque<String> folderNameStack = new ArrayDeque<>();
     private int currentFolderId = 0;
-    private Stack<Integer> folderHistory = new Stack<>();
+    private String currentFolderName = "";
+
+    private ActivityResultLauncher<String[]> pdfPicker;
+    private ActivityResultLauncher<String[]> wallpaperPicker;
+
+    private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            if (!folderStack.isEmpty()) {
+                currentFolderId = folderStack.pop();
+                currentFolderName = folderNameStack.isEmpty() ? "" : folderNameStack.pop();
+                refreshLibrary();
+                refreshRecent();
+            } else {
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 100);
-        }
-
         dbHelper = new DBHelper(this);
-        
-        recyclerView = findViewById(R.id.recyclerView);
-        recyclerView.setLayoutManager(new LinearLayoutManager(this));
 
-        recentRecyclerView = findViewById(R.id.recentRecyclerView);
-        recentRecyclerView.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        pdfPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) {
+                return;
+            }
+            persistReadPermission(uri);
+            addPdfToLibrary(uri);
+        });
 
-        findViewById(R.id.fabAdd).setOnClickListener(v -> showAddOptionsDialog());
-        findViewById(R.id.btnSettings).setOnClickListener(v -> showBackgroundSettingsDialog());
+        wallpaperPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
+            if (uri == null) {
+                return;
+            }
+            persistReadPermission(uri);
+            String mimeType = getContentResolver().getType(uri);
+            boolean isVideo = mimeType != null && mimeType.startsWith("video/");
+            BackgroundUtils.setCustomWallpaper(this, uri, isVideo);
+            applyBackground();
+            toast(getString(R.string.toast_wallpaper_applied));
+        });
+
+        header = findViewById(R.id.txtHeader);
+        subtitle = findViewById(R.id.txtSubtitle);
+        libraryTitle = findViewById(R.id.txtLibraryTitle);
+        emptyState = findViewById(R.id.emptyState);
+        emptyTitle = findViewById(R.id.txtEmptyTitle);
+        emptyBody = findViewById(R.id.txtEmptyBody);
+        recentSection = findViewById(R.id.recentSection);
+        btnUp = findViewById(R.id.btnUp);
+        btnEmptyAction = findViewById(R.id.btnEmptyAction);
+
+        RecyclerView libraryRecycler = findViewById(R.id.recyclerView);
+        libraryRecycler.setLayoutManager(new LinearLayoutManager(this));
+        libraryRecycler.setHasFixedSize(true);
+        libraryAdapter = new StudyAdapter(this);
+        libraryRecycler.setAdapter(libraryAdapter);
+
+        RecyclerView recentRecycler = findViewById(R.id.recentRecycler);
+        recentRecycler.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        recentAdapter = new RecentAdapter(this);
+        recentRecycler.setAdapter(recentAdapter);
+
+        findViewById(R.id.btnSettings).setOnClickListener(v -> showBackgroundSheet());
+        findViewById(R.id.fabAdd).setOnClickListener(v -> showAddSheet());
+        btnEmptyAction.setOnClickListener(v -> showAddSheet());
+        btnUp.setOnClickListener(v -> backCallback.handleOnBackPressed());
+
+        applyWindowInsets();
+        restoreState(savedInstanceState);
+
+        getOnBackPressedDispatcher().addCallback(this, backCallback);
+
         applyBackground();
-        updateUI();
+        refreshLibrary();
+        refreshRecent();
+    }
+
+    private void applyWindowInsets() {
+        View content = findViewById(R.id.mainContent);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+    }
+
+    private void restoreState(Bundle savedInstanceState) {
+        if (savedInstanceState == null) {
+            return;
+        }
+        currentFolderId = savedInstanceState.getInt(STATE_FOLDER_ID, 0);
+        currentFolderName = savedInstanceState.getString(STATE_FOLDER_NAME, "");
+        int[] ids = savedInstanceState.getIntArray(STATE_FOLDER_STACK);
+        String[] names = savedInstanceState.getStringArray(STATE_NAME_STACK);
+        if (ids != null) {
+            for (int id : ids) {
+                folderStack.push(id);
+            }
+        }
+        if (names != null) {
+            for (String name : names) {
+                folderNameStack.push(name);
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_FOLDER_ID, currentFolderId);
+        outState.putString(STATE_FOLDER_NAME, currentFolderName);
+        int[] stackArray = new int[folderStack.size()];
+        int si = 0;
+        for (int id : folderStack) {
+            stackArray[si++] = id;
+        }
+        outState.putIntArray(STATE_FOLDER_STACK, stackArray);
+        outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
+        outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        refreshLibrary();
+        refreshRecent();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (dbHelper != null) {
+            dbHelper.close();
+        }
+        super.onDestroy();
+    }
+
+    private void refreshLibrary() {
+        List<StudyItem> items = dbHelper.getItemsInFolder(currentFolderId);
+        libraryAdapter.submitList(items);
+
+        boolean insideFolder = currentFolderId != 0;
+        header.setText(insideFolder ? currentFolderName : getString(R.string.library_title));
+        subtitle.setText(insideFolder ? buildBreadcrumb() : getString(R.string.library_subtitle));
+        libraryTitle.setText(R.string.section_library);
+        btnUp.setVisibility(insideFolder ? View.VISIBLE : View.GONE);
+        backCallback.setEnabled(insideFolder);
+
+        boolean empty = items.isEmpty();
+        emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
+        findViewById(R.id.recyclerView).setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty) {
+            emptyTitle.setText(insideFolder ? R.string.folder_empty_title : R.string.empty_title);
+            emptyBody.setText(insideFolder ? R.string.folder_empty_body : R.string.empty_body);
+            btnEmptyAction.setText(insideFolder ? R.string.action_add : R.string.empty_cta);
+        }
+    }
+
+    private void refreshRecent() {
+        List<StudyItem> recent = dbHelper.getRecentItems();
+        recentAdapter.submitList(recent);
+        recentSection.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private String buildBreadcrumb() {
+        return getString(R.string.library_title) + " " + getString(R.string.breadcrumb_separator) + " " + currentFolderName;
+    }
+
+    @Override
+    public void onOpen(StudyItem item) {
+        if (item.isFolder()) {
+            folderStack.push(currentFolderId);
+            folderNameStack.push(currentFolderName);
+            currentFolderId = item.getId();
+            currentFolderName = item.getName();
+            refreshLibrary();
+        } else {
+            openPdf(item);
+        }
+    }
+
+    @Override
+    public void onMore(StudyItem item, View anchor) {
+        showItemOptionsSheet(item);
+    }
+
+    @Override
+    public void onInfo(StudyItem item) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.pdf_info_title)
+                .setMessage(getString(R.string.pdf_info_name, item.getName()))
+                .setPositiveButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void openPdf(StudyItem item) {
+        if (item.getPath() == null) {
+            return;
+        }
+        Uri uri = Uri.parse(item.getPath());
+        if (!ThumbnailUtils.canOpen(this, uri)) {
+            toast(getString(R.string.error_file_unavailable));
+            return;
+        }
+        Intent intent = new Intent(this, PdfViewActivity.class);
+        intent.putExtra(PdfViewActivity.EXTRA_PDF_URI, uri);
+        intent.putExtra(PdfViewActivity.EXTRA_ITEM_ID, item.getId());
+        intent.putExtra(PdfViewActivity.EXTRA_TITLE, item.getName());
+        startActivity(intent);
+    }
+
+    private void addPdfToLibrary(Uri uri) {
+        String name = displayName(uri);
+        if (name == null || name.trim().isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        dbHelper.insertItem(name, uri.toString(), currentFolderId);
+        refreshLibrary();
+        toast(getString(R.string.toast_pdf_added, name));
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    name = cursor.getString(index);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // fall back to the last path segment
+        }
+        return name;
+    }
+
+    private void persistReadPermission(Uri uri) {
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (RuntimeException ignored) {
+            // the grant is not persistable, the session still works
+        }
+    }
+
+    private void showAddSheet() {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.sheet_add_options, null);
+        sheet.setContentView(view);
+
+        view.findViewById(R.id.rowAddPdf).setOnClickListener(v -> {
+            sheet.dismiss();
+            try {
+                pdfPicker.launch(new String[]{"application/pdf"});
+            } catch (RuntimeException e) {
+                toast(getString(R.string.error_no_picker));
+            }
+        });
+        view.findViewById(R.id.rowCreateFolder).setOnClickListener(v -> {
+            sheet.dismiss();
+            showNameDialog(true);
+        });
+        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+
+        sheet.show();
+    }
+
+    private void showItemOptionsSheet(StudyItem item) {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.sheet_item_options, null);
+        sheet.setContentView(view);
+
+        view.findViewById(R.id.rowRename).setOnClickListener(v -> {
+            sheet.dismiss();
+            showNameDialog(false, item);
+        });
+        view.findViewById(R.id.rowDelete).setOnClickListener(v -> {
+            sheet.dismiss();
+            showDeleteDialog(item);
+        });
+        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+
+        sheet.show();
+    }
+
+    /** Shared rename / create-folder dialog. */
+    private void showNameDialog(boolean createFolder) {
+        showNameDialog(createFolder, null);
+    }
+
+    private void showNameDialog(boolean createFolder, StudyItem item) {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_input, null);
+        TextInputLayout inputLayout = view.findViewById(R.id.inputLayout);
+        TextInputEditText field = view.findViewById(R.id.inputField);
+
+        inputLayout.setHint(createFolder ? getString(R.string.folder_hint) : getString(R.string.rename_hint));
+        if (item != null) {
+            field.setText(item.getName());
+            field.setSelection(field.getText() == null ? 0 : field.getText().length());
+        }
+
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle(createFolder ? R.string.folder_title : R.string.rename_title)
+                .setView(view)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(createFolder ? R.string.action_create : R.string.action_save, null);
+
+        AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = field.getText() == null ? "" : field.getText().toString().trim();
+            if (name.isEmpty()) {
+                inputLayout.setError(getString(R.string.toast_name_empty));
+                return;
+            }
+            if (createFolder) {
+                dbHelper.insertItem(name, null, currentFolderId);
+                toast(getString(R.string.toast_folder_created, name));
+            } else if (item != null) {
+                dbHelper.updateItemName(item.getId(), name);
+                toast(getString(R.string.toast_renamed, name));
+            }
+            dialog.dismiss();
+            refreshLibrary();
+            refreshRecent();
+        }));
+        dialog.show();
+    }
+
+    private void showDeleteDialog(StudyItem item) {
+        String message = item.isFolder()
+                ? getString(R.string.delete_folder_message, item.getName())
+                : getString(R.string.delete_message, item.getName());
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.delete_title)
+                .setMessage(message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, (dialog, which) -> {
+                    dbHelper.deleteItemRecursive(item.getId());
+                    refreshLibrary();
+                    refreshRecent();
+                    toast(getString(R.string.toast_deleted));
+                })
+                .show();
+    }
+
+    private void showBackgroundSheet() {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.sheet_background, null);
+        sheet.setContentView(view);
+
+        tintSwatch(view.findViewById(R.id.swatchClean), 0xFFEEF5FF);
+        tintSwatch(view.findViewById(R.id.swatchAnime), 0xFF1A1035);
+        tintSwatch(view.findViewById(R.id.swatchAurora), 0xFF2B1055);
+        tintSwatch(view.findViewById(R.id.swatchOcean), 0xFF0C3B5A);
+
+        String theme = BackgroundUtils.getTheme(this);
+        boolean customSelected = BackgroundUtils.THEME_CUSTOM.equals(theme)
+                && BackgroundUtils.getCustomUri(this) != null;
+        setChecked(view.findViewById(R.id.checkClean), BackgroundUtils.THEME_DEFAULT.equals(theme));
+        setChecked(view.findViewById(R.id.checkAnime), BackgroundUtils.THEME_ANIME.equals(theme));
+        setChecked(view.findViewById(R.id.checkAurora), BackgroundUtils.THEME_AURORA.equals(theme));
+        setChecked(view.findViewById(R.id.checkOcean), BackgroundUtils.THEME_OCEAN.equals(theme));
+        setChecked(view.findViewById(R.id.checkCustom), customSelected);
+
+        MaterialSwitch sameBackground = view.findViewById(R.id.switchSameBackground);
+        sameBackground.setChecked(BackgroundUtils.useSameBackgroundInReader(this));
+        sameBackground.setOnCheckedChangeListener((buttonView, isChecked) ->
+                BackgroundUtils.setUseSameBackgroundInReader(this, isChecked));
+
+        view.findViewById(R.id.rowClean).setOnClickListener(v -> {
+            applyTheme(BackgroundUtils.THEME_DEFAULT);
+            sheet.dismiss();
+        });
+        view.findViewById(R.id.rowAnime).setOnClickListener(v -> {
+            applyTheme(BackgroundUtils.THEME_ANIME);
+            sheet.dismiss();
+        });
+        view.findViewById(R.id.rowAurora).setOnClickListener(v -> {
+            applyTheme(BackgroundUtils.THEME_AURORA);
+            sheet.dismiss();
+        });
+        view.findViewById(R.id.rowOcean).setOnClickListener(v -> {
+            applyTheme(BackgroundUtils.THEME_OCEAN);
+            sheet.dismiss();
+        });
+        view.findViewById(R.id.rowCustom).setOnClickListener(v -> {
+            sheet.dismiss();
+            try {
+                wallpaperPicker.launch(new String[]{"image/*", "video/*"});
+            } catch (RuntimeException e) {
+                toast(getString(R.string.error_no_picker));
+            }
+        });
+        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+
+        sheet.show();
+    }
+
+    private void applyTheme(String theme) {
+        BackgroundUtils.setTheme(this, theme);
         applyBackground();
-        updateUI();
+        toast(getString(R.string.toast_theme_applied));
     }
 
     private void applyBackground() {
-        BackgroundUtils.apply(
-            this,
-            findViewById(R.id.mainRoot),
-            (ImageView) findViewById(R.id.customBackgroundImage),
-            (VideoView) findViewById(R.id.customBackgroundVideo),
-            findViewById(R.id.backgroundSoftOverlay),
-            false
-        );
+        ImageView backgroundImage = findViewById(R.id.bgImage);
+        VideoView backgroundVideo = findViewById(R.id.bgVideo);
+        View overlay = findViewById(R.id.bgOverlay);
+        BackgroundUtils.applyLibrary(this, backgroundImage, backgroundVideo, overlay);
     }
 
-    private void showBackgroundSettingsDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_background_settings, null);
-        builder.setView(dialogView);
-
-        AlertDialog dialog = builder.create();
-        SharedPreferences prefs = getSharedPreferences(BackgroundUtils.PREFS_NAME, MODE_PRIVATE);
-        CheckBox checkSamePdfBackground = dialogView.findViewById(R.id.checkSamePdfBackground);
-        checkSamePdfBackground.setChecked(prefs.getBoolean(BackgroundUtils.KEY_USE_SAME_PDF_BACKGROUND, false));
-        checkSamePdfBackground.setOnCheckedChangeListener((buttonView, isChecked) ->
-            prefs.edit().putBoolean(BackgroundUtils.KEY_USE_SAME_PDF_BACKGROUND, isChecked).apply()
-        );
-
-        dialogView.findViewById(R.id.btnThemeDefault).setOnClickListener(v -> saveTheme(BackgroundUtils.THEME_DEFAULT, dialog));
-        dialogView.findViewById(R.id.btnThemeAnime).setOnClickListener(v -> saveTheme(BackgroundUtils.THEME_ANIME, dialog));
-        dialogView.findViewById(R.id.btnThemeAurora).setOnClickListener(v -> saveTheme(BackgroundUtils.THEME_AURORA, dialog));
-        dialogView.findViewById(R.id.btnThemeOcean).setOnClickListener(v -> saveTheme(BackgroundUtils.THEME_OCEAN, dialog));
-        dialogView.findViewById(R.id.btnPickWallpaper).setOnClickListener(v -> {
-            dialog.dismiss();
-            openBackgroundPicker();
-        });
-
-        dialog.show();
+    private void tintSwatch(View swatch, int color) {
+        swatch.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color));
     }
 
-    private void saveTheme(String theme, AlertDialog dialog) {
-        getSharedPreferences(BackgroundUtils.PREFS_NAME, MODE_PRIVATE)
-            .edit()
-            .putString(BackgroundUtils.KEY_THEME, theme)
-            .apply();
-        applyBackground();
-        Toast.makeText(this, "Theme applied ✨", Toast.LENGTH_SHORT).show();
-        dialog.dismiss();
+    private void setChecked(View check, boolean visible) {
+        check.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
-    private void openBackgroundPicker() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
-        startActivityForResult(intent, PICK_BACKGROUND_FILE);
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
-    // --- CLEAN CUSTOM OPTIONS DIALOG (NO MORE PX/SP CRASH) ---
-    public void showOptionsDialog(StudyItem item) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_options, null);
-        builder.setView(dialogView);
-
-        AlertDialog dialog = builder.create();
-
-        TextView title = dialogView.findViewById(R.id.dialogTitle);
-        TextView btnRename = dialogView.findViewById(R.id.btnRename);
-        TextView btnDelete = dialogView.findViewById(R.id.btnDelete);
-
-        title.setText(item.name);
-
-        btnRename.setOnClickListener(v -> {
-            dialog.dismiss();
-            showRenameDialog(item);
-        });
-
-        btnDelete.setOnClickListener(v -> {
-            dialog.dismiss();
-            showDeleteConfirm(item.id);
-        });
-
-        dialog.show();
-    }
-
-    // --- FIXED RENAME WITH VALIDATION & XML PADDING ---
-    private void showRenameDialog(StudyItem item) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("✏️ Rename Item");
-
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_input, null);
-        final EditText input = view.findViewById(R.id.dialogEditText);
-        input.setText(item.name);
-        input.setHint("Enter new name...");
-        builder.setView(view);
-
-        builder.setPositiveButton("Save", (d, w) -> {
-            String newName = input.getText().toString().trim();
-            if (TextUtils.isEmpty(newName)) {
-                Toast.makeText(MainActivity.this, "Name cannot be empty! ❌", Toast.LENGTH_SHORT).show();
-            } else {
-                dbHelper.updateItemName(item.id, newName);
-                updateUI();
-                Toast.makeText(MainActivity.this, "Renamed successfully! 👍", Toast.LENGTH_SHORT).show();
-            }
-        });
-        builder.setNegativeButton("Cancel", null);
-        builder.show();
-    }
-
-    private void showDeleteConfirm(int id) {
-        new AlertDialog.Builder(this)
-            .setTitle("⚠️ Delete Confirmation")
-            .setMessage("Kya aap sach me isko delete karna chahte hain?")
-            .setPositiveButton("Yes, Delete", (d, w) -> {
-                dbHelper.deleteItem(id);
-                updateUI();
-                Toast.makeText(MainActivity.this, "Item Deleted! 🗑️", Toast.LENGTH_SHORT).show();
-            })
-            .setNegativeButton("No", null)
-            .show();
-    }
-
-    // --- MODERN ACTION CHOICE DIALOG ---
-    private void showAddOptionsDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_add_options, null);
-        builder.setView(dialogView);
-
-        AlertDialog dialog = builder.create();
-        TextView btnCreateFolder = dialogView.findViewById(R.id.btnCreateFolder);
-        TextView btnAddPdf = dialogView.findViewById(R.id.btnAddPdf);
-
-        btnCreateFolder.setOnClickListener(v -> {
-            dialog.dismiss();
-            showCreateFolderDialog();
-        });
-
-        btnAddPdf.setOnClickListener(v -> {
-            dialog.dismiss();
-            openFilePicker();
-        });
-
-        dialog.show();
-    }
-
-    private void openFilePicker() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/pdf");
-        startActivityForResult(intent, PICK_PDF_FILE);
-    }
-
-    // --- FIXED FOLDER CREATION WITH XML PADDING ---
-    private void showCreateFolderDialog() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_create_folder, null);
-        final EditText input = view.findViewById(R.id.folderNameInput);
-        TextView btnCancel = view.findViewById(R.id.btnCancelFolder);
-        TextView btnCreate = view.findViewById(R.id.btnCreateFolderConfirm);
-        builder.setView(view);
-
-        AlertDialog dialog = builder.create();
-
-        btnCancel.setOnClickListener(v -> dialog.dismiss());
-        btnCreate.setOnClickListener(v -> {
-            String folderName = input.getText().toString().trim();
-            if (TextUtils.isEmpty(folderName)) {
-                Toast.makeText(MainActivity.this, "Khaali folder nahi ban sakta! ❌", Toast.LENGTH_LONG).show();
-            } else {
-                dbHelper.insertItem(folderName, null, currentFolderId);
-                updateUI();
-                Toast.makeText(MainActivity.this, "Folder ready! 🚀", Toast.LENGTH_SHORT).show();
-                dialog.dismiss();
-            }
-        });
-
-        dialog.show();
-    }
-
-    public void openFolder(int id, String name) {
-        folderHistory.push(currentFolderId);
-        currentFolderId = id;
-        updateUI();
-    }
-
-    public void updateUI() {
-        List<StudyItem> items = dbHelper.getItemsInFolder(currentFolderId);
-        if (adapter == null) {
-            adapter = new StudyAdapter(this, items);
-            recyclerView.setAdapter(adapter);
-        } else {
-            adapter.updateData(items);
-        }
-
-        List<StudyItem> recentItems = dbHelper.getRecentItems();
-        if (recentItems.isEmpty()) {
-            findViewById(R.id.recentTitle).setVisibility(View.GONE);
-            recentRecyclerView.setVisibility(View.GONE);
-        } else {
-            findViewById(R.id.recentTitle).setVisibility(View.VISIBLE);
-            recentRecyclerView.setVisibility(View.VISIBLE);
-            
-            recentAdapter = new RecentAdapter(this, recentItems, dbHelper);
-            recentRecyclerView.setAdapter(recentAdapter);
-        }
-    }
-
+    @NonNull
     @Override
-    public void onBackPressed() {
-        if (!folderHistory.isEmpty()) { 
-            currentFolderId = folderHistory.pop();
-            updateUI();
-        } else {
-            super.onBackPressed();
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) {
-            return;
-        }
-
-        Uri uri = data.getData();
-        if (uri == null) {
-            return;
-        }
-
-        if (requestCode == PICK_BACKGROUND_FILE) {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            String mimeType = getContentResolver().getType(uri);
-            boolean isVideo = mimeType != null && mimeType.startsWith("video/");
-            getSharedPreferences(BackgroundUtils.PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putString(BackgroundUtils.KEY_THEME, BackgroundUtils.THEME_CUSTOM)
-                .putString(BackgroundUtils.KEY_CUSTOM_URI, uri.toString())
-                .putBoolean(BackgroundUtils.KEY_CUSTOM_IS_VIDEO, isVideo)
-                .apply();
-            applyBackground();
-            Toast.makeText(this, "Custom wallpaper applied ✨", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (requestCode == PICK_PDF_FILE) {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-            String fileName = "Unknown Book";
-            Cursor cursor = getContentResolver().query(uri, null, null, null, null);
-            if (cursor != null && cursor.moveToFirst()) {
-                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (index != -1) fileName = cursor.getString(index);
-                cursor.close();
-            }
-
-            dbHelper.insertItem(fileName, uri.toString(), currentFolderId);
-            updateUI();
-        }
+    public String toString() {
+        return "MainActivity";
     }
 }

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand -->
+    <color name="brand_primary">#7CB0FF</color>
+    <color name="brand_primary_dark">#A9C7FF</color>
+    <color name="on_primary">#0B1220</color>
+    <color name="primary_container">#1E3A8A</color>
+    <color name="on_primary_container">#DBEAFE</color>
+
+    <!-- Surfaces -->
+    <color name="app_surface">#0B1220</color>
+    <color name="surface">#111C2E</color>
+    <color name="surface_variant">#1B2942</color>
+    <color name="surface_container">#16233A</color>
+    <color name="on_surface">#E8EEF7</color>
+    <color name="on_surface_variant">#A9B7CC</color>
+    <color name="outline">#3A4A63</color>
+    <color name="outline_variant">#25334A</color>
+
+    <!-- Semantic accents -->
+    <color name="danger">#FF8A8A</color>
+    <color name="danger_container">#3F1D1D</color>
+    <color name="on_danger_container">#FFE4E4</color>
+    <color name="accent_orange">#FDBA74</color>
+    <color name="accent_violet">#C4B5FD</color>
+    <color name="accent_cyan">#67E8F9</color>
+
+    <!-- Overlays & chrome -->
+    <color name="soft_overlay">#B30B1220</color>
+    <color name="reader_overlay">#99000000</color>
+    <color name="scrim_top">#E6020617</color>
+    <color name="icon_on_surface">#E8EEF7</color>
+    <color name="icon_muted">#94A3B8</color>
+</resources>
