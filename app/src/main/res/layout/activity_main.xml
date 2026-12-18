@@ -95,6 +95,26 @@
                     android:background="@drawable/bg_icon_button"
                     android:contentDescription="@string/cd_settings"
                     android:src="@drawable/ic_settings" />
+
+                <TextView
+                    android:id="@+id/txtSignInStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/not_signed_in"
+                    android:textColor="@color/on_surface_variant"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSignIn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/space_sm"
+                    android:text="@string/sign_in"
+                    style="?attr/materialButtonOutlinedStyle" />
             </LinearLayout>
 
             <LinearLayout

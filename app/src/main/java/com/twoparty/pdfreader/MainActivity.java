@@ -1,6 +1,7 @@
 package com.twoparty.pdfreader;
 
 import androidx.appcompat.app.AlertDialog;
+import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -18,6 +19,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -26,6 +28,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -68,6 +72,11 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
     private ActivityResultLauncher<String[]> pdfPicker;
     private ActivityResultLauncher<String[]> wallpaperPicker;
+    private ActivityResultLauncher<Intent> signInLauncher;
+
+    private DriveSyncHelper driveSync;
+    private TextView signInStatus;
+    private MaterialButton btnSignIn;
 
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
         @Override
@@ -112,6 +121,26 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             toast(getString(R.string.toast_wallpaper_applied));
         });
 
+        signInLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                        try {
+                            GoogleSignInAccount acct = GoogleSignIn.getSignedInAccountFromIntent(result.getData()).getSignInAccount();
+                            if (acct != null) {
+                                driveSync.setListener(syncListener);
+                                updateSignInUI(true, acct.getAccount().name);
+                                toast(getString(R.string.signed_in_as, acct.getAccount().name));
+                            }
+                        } catch (Exception e) {
+                            toast(getString(R.string.drive_backup_failed, e.getMessage()));
+                        }
+                    }
+                });
+
+        driveSync = new DriveSyncHelper(this);
+        driveSync.setListener(syncListener);
+
         header = findViewById(R.id.txtHeader);
         subtitle = findViewById(R.id.txtSubtitle);
         libraryTitle = findViewById(R.id.txtLibraryTitle);
@@ -121,6 +150,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         recentSection = findViewById(R.id.recentSection);
         btnUp = findViewById(R.id.btnUp);
         btnEmptyAction = findViewById(R.id.btnEmptyAction);
+        signInStatus = findViewById(R.id.txtSignInStatus);
+        btnSignIn = findViewById(R.id.btnSignIn);
 
         RecyclerView libraryRecycler = findViewById(R.id.recyclerView);
         libraryRecycler.setLayoutManager(new LinearLayoutManager(this));
@@ -137,6 +168,18 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         findViewById(R.id.fabAdd).setOnClickListener(v -> showAddSheet());
         btnEmptyAction.setOnClickListener(v -> showAddSheet());
         btnUp.setOnClickListener(v -> backCallback.handleOnBackPressed());
+        btnSignIn.setOnClickListener(v -> {
+            if (driveSync.isSignedIn()) {
+                driveSync.signOut();
+            } else {
+                try {
+                    Intent signInIntent = driveSync.getSignInIntent();
+                    signInLauncher.launch(signInIntent);
+                } catch (Exception e) {
+                    toast(getString(R.string.drive_backup_failed, e.getMessage()));
+                }
+            }
+        });
 
         applyWindowInsets();
         restoreState(savedInstanceState);
@@ -146,6 +189,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         applyBackground();
         refreshLibrary();
         refreshRecent();
+        applySignInUI();
     }
 
     private void applyWindowInsets() {
@@ -492,6 +536,74 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Google Sign-In / Drive sync UI                                    */
+    /* ------------------------------------------------------------------ */
+
+    private final DriveSyncHelper.OnSyncListener syncListener = new DriveSyncHelper.OnSyncListener() {
+        @Override
+        public void onSignedIn(String accountName) {
+            updateSignInUI(true, accountName);
+        }
+
+        @Override
+        public void onSignedOut() {
+            updateSignInUI(false, null);
+        }
+
+        @Override
+        public void onBackupStarted() {
+            toast(getString(R.string.drive_backing_up));
+        }
+
+        @Override
+        public void onBackupDone() {
+            toast(getString(R.string.drive_backup_done));
+        }
+
+        @Override
+        public void onBackupFailed(String error) {
+            toast(error);
+        }
+
+        @Override
+        public void onRestoreStarted() {
+            toast(getString(R.string.drive_restoring));
+        }
+
+        @Override
+        public void onRestoreDone() {
+            toast(getString(R.string.drive_restore_done));
+            refreshLibrary();
+            refreshRecent();
+        }
+
+        @Override
+        public void onRestoreFailed(String error) {
+            toast(error);
+        }
+    };
+
+    private void applySignInUI() {
+        boolean signedIn = driveSync.isSignedIn();
+        updateSignInUI(signedIn, signedIn ? driveSync.getAccountName() : null);
+    }
+
+    private void updateSignInUI(boolean signedIn, @Nullable String accountName) {
+        if (signInStatus == null || btnSignIn == null) {
+            return;
+        }
+        if (signedIn && accountName != null) {
+            signInStatus.setText(getString(R.string.signed_in_as, accountName));
+            signInStatus.setVisibility(View.VISIBLE);
+            btnSignIn.setText(R.string.sign_out);
+        } else {
+            signInStatus.setText(R.string.not_signed_in);
+            signInStatus.setVisibility(View.VISIBLE);
+            btnSignIn.setText(R.string.sign_in);
+        }
     }
 
     @NonNull

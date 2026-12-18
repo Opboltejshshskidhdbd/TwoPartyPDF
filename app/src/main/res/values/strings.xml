@@ -94,4 +94,21 @@
     <string name="cd_empty_illustration">Empty library illustration</string>
     <string name="cd_thumbnail">Cover preview</string>
     <string name="cd_add">Add to library</string>
+
+    <!-- Google Sign-In & Drive backup -->
+    <string name="sign_in">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="signed_in_as">Signed in as %1$s</string>
+    <string name="not_signed_in">Not signed in</string>
+    <string name="drive_backup">Back up library to Google Drive</string>
+    <string name="drive_restore">Restore from Google Drive</string>
+    <string name="drive_backing_up">Backing up to Drive…</string>
+    <string name="drive_restoring">Restoring from Drive…</string>
+    <string name="drive_backup_done">Library backed up to Google Drive</string>
+    <string name="drive_restore_done">Library restored from Google Drive</string>
+    <string name="drive_backup_failed">Backup failed: %1$s</string>
+    <string name="drive_restore_failed">Restore failed: %1$s</string>
+    <string name="drive_no_backup">No backup found on Google Drive</string>
+    <string name="drive_signed_out">Please sign in to back up or restore</string>
+    <string name="drive_client_id_placeholder">REPLACE_ME_WITH_YOUR_GOOGLE_WEB_CLIENT_ID</string>
 </resources>
