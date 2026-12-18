@@ -2,6 +2,7 @@ package com.twoparty.pdfreader;
 
 import androidx.appcompat.app.AlertDialog;
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -17,6 +18,7 @@ import android.widget.VideoView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -30,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.tasks.Task;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -73,10 +76,17 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private ActivityResultLauncher<String[]> pdfPicker;
     private ActivityResultLauncher<String[]> wallpaperPicker;
     private ActivityResultLauncher<Intent> signInLauncher;
+    private ActivityResultLauncher<IntentSenderRequest> consentLauncher;
 
     private DriveSyncHelper driveSync;
-    private TextView signInStatus;
-    private MaterialButton btnSignIn;
+    private ImageButton btnCloud;
+    private TextView cloudStatus;
+    private MaterialButton btnCloudSignIn;
+    private int pendingCloudAction;
+
+    private static final int CLOUD_NONE = 0;
+    private static final int CLOUD_BACKUP = 1;
+    private static final int CLOUD_RESTORE = 2;
 
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
         @Override
@@ -126,17 +136,29 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                 result -> {
                     if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                         try {
-                            GoogleSignInAccount acct = GoogleSignIn.getSignedInAccountFromIntent(result.getData()).getSignInAccount();
+                            Task<GoogleSignInAccount> signInTask =
+                                    GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+                            GoogleSignInAccount acct = signInTask.isSuccessful() ? signInTask.getResult() : null;
                             if (acct != null) {
                                 driveSync.setListener(syncListener);
-                                updateSignInUI(true, acct.getAccount().name);
-                                toast(getString(R.string.signed_in_as, acct.getAccount().name));
+                                String accountName = acct.getAccount() != null && acct.getAccount().name != null
+                                        ? acct.getAccount().name
+                                        : acct.getEmail();
+                                updateSignInUI(true, accountName);
+                                toast(getString(R.string.signed_in_as, accountName));
+                                runPendingCloudAction();
                             }
                         } catch (Exception e) {
-                            toast(getString(R.string.drive_backup_failed, e.getMessage()));
+                            toast(getString(R.string.drive_sign_in_failed, String.valueOf(e.getMessage())));
                         }
+                    } else {
+                        pendingCloudAction = CLOUD_NONE;
                     }
                 });
+
+        consentLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartIntentSenderForResult(),
+                result -> driveSync.onConsentResult(result.getResultCode(), result.getData()));
 
         driveSync = new DriveSyncHelper(this);
         driveSync.setListener(syncListener);
@@ -150,8 +172,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         recentSection = findViewById(R.id.recentSection);
         btnUp = findViewById(R.id.btnUp);
         btnEmptyAction = findViewById(R.id.btnEmptyAction);
-        signInStatus = findViewById(R.id.txtSignInStatus);
-        btnSignIn = findViewById(R.id.btnSignIn);
+        btnCloud = findViewById(R.id.btnCloud);
 
         RecyclerView libraryRecycler = findViewById(R.id.recyclerView);
         libraryRecycler.setLayoutManager(new LinearLayoutManager(this));
@@ -168,18 +189,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         findViewById(R.id.fabAdd).setOnClickListener(v -> showAddSheet());
         btnEmptyAction.setOnClickListener(v -> showAddSheet());
         btnUp.setOnClickListener(v -> backCallback.handleOnBackPressed());
-        btnSignIn.setOnClickListener(v -> {
-            if (driveSync.isSignedIn()) {
-                driveSync.signOut();
-            } else {
-                try {
-                    Intent signInIntent = driveSync.getSignInIntent();
-                    signInLauncher.launch(signInIntent);
-                } catch (Exception e) {
-                    toast(getString(R.string.drive_backup_failed, e.getMessage()));
-                }
-            }
-        });
+        btnCloud.setOnClickListener(v -> showCloudSheet());
 
         applyWindowInsets();
         restoreState(savedInstanceState);
@@ -233,7 +243,6 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             stackArray[si++] = id;
         }
         outState.putIntArray(STATE_FOLDER_STACK, stackArray);
-        outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
         outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
     }
 
@@ -539,8 +548,85 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     }
 
     /* ------------------------------------------------------------------ */
-    /*  Google Sign-In / Drive sync UI                                    */
+    /*  Google Sign-In / Drive backup UI                                  */
     /* ------------------------------------------------------------------ */
+
+    /** Opens the cloud sheet: account, backup and restore in one place. */
+    private void showCloudSheet() {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.sheet_cloud, null);
+        sheet.setContentView(view);
+
+        cloudStatus = view.findViewById(R.id.txtCloudStatus);
+        btnCloudSignIn = view.findViewById(R.id.btnCloudSignIn);
+
+        btnCloudSignIn.setOnClickListener(v -> {
+            if (driveSync.isSignedIn()) {
+                driveSync.signOut();
+            } else {
+                pendingCloudAction = CLOUD_NONE;
+                startGoogleSignIn();
+            }
+        });
+
+        view.findViewById(R.id.rowBackup).setOnClickListener(v -> {
+            sheet.dismiss();
+            startCloudAction(CLOUD_BACKUP);
+        });
+        view.findViewById(R.id.rowRestore).setOnClickListener(v -> {
+            sheet.dismiss();
+            new MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.drive_restore)
+                    .setMessage(R.string.drive_restore_warning)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.drive_restore, (dialog, which) -> startCloudAction(CLOUD_RESTORE))
+                    .show();
+        });
+        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+
+        sheet.setOnDismissListener(dialog -> {
+            cloudStatus = null;
+            btnCloudSignIn = null;
+        });
+
+        applySignInUI();
+        sheet.show();
+    }
+
+    private void startCloudAction(int action) {
+        if (!driveSync.isSignedIn()) {
+            pendingCloudAction = action;
+            toast(getString(R.string.drive_signed_out));
+            startGoogleSignIn();
+            return;
+        }
+        pendingCloudAction = CLOUD_NONE;
+        if (action == CLOUD_BACKUP) {
+            driveSync.backupToDrive();
+        } else if (action == CLOUD_RESTORE) {
+            driveSync.restoreFromDrive();
+        }
+    }
+
+    private void startGoogleSignIn() {
+        try {
+            signInLauncher.launch(driveSync.getSignInIntent());
+        } catch (RuntimeException e) {
+            pendingCloudAction = CLOUD_NONE;
+            toast(getString(R.string.drive_sign_in_failed, String.valueOf(e.getMessage())));
+        }
+    }
+
+    /** Continues a backup/restore the user asked for before signing in. */
+    private void runPendingCloudAction() {
+        int action = pendingCloudAction;
+        pendingCloudAction = CLOUD_NONE;
+        if (action == CLOUD_BACKUP) {
+            driveSync.backupToDrive();
+        } else if (action == CLOUD_RESTORE) {
+            driveSync.restoreFromDrive();
+        }
+    }
 
     private final DriveSyncHelper.OnSyncListener syncListener = new DriveSyncHelper.OnSyncListener() {
         @Override
@@ -584,6 +670,15 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         public void onRestoreFailed(String error) {
             toast(error);
         }
+
+        @Override
+        public void onConsentRequired(PendingIntent consentIntent) {
+            try {
+                consentLauncher.launch(new IntentSenderRequest.Builder(consentIntent).build());
+            } catch (RuntimeException e) {
+                toast(getString(R.string.drive_backup_failed, String.valueOf(e.getMessage())));
+            }
+        }
     };
 
     private void applySignInUI() {
@@ -592,17 +687,16 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     }
 
     private void updateSignInUI(boolean signedIn, @Nullable String accountName) {
-        if (signInStatus == null || btnSignIn == null) {
-            return;
+        if (btnCloud != null) {
+            btnCloud.setContentDescription(getString(R.string.cd_cloud));
         }
-        if (signedIn && accountName != null) {
-            signInStatus.setText(getString(R.string.signed_in_as, accountName));
-            signInStatus.setVisibility(View.VISIBLE);
-            btnSignIn.setText(R.string.sign_out);
-        } else {
-            signInStatus.setText(R.string.not_signed_in);
-            signInStatus.setVisibility(View.VISIBLE);
-            btnSignIn.setText(R.string.sign_in);
+        if (cloudStatus != null) {
+            cloudStatus.setText(signedIn && accountName != null
+                    ? getString(R.string.signed_in_as, accountName)
+                    : getString(R.string.not_signed_in));
+        }
+        if (btnCloudSignIn != null) {
+            btnCloudSignIn.setText(signedIn ? R.string.sign_out : R.string.sign_in);
         }
     }
 

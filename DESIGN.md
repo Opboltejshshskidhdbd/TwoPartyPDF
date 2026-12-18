@@ -71,6 +71,7 @@ Contrast rule: every text colour keeps at least 4.5:1 against the surface it sit
 | Icon button | `bg_icon_button.xml`, `bg_pdf_icon_button.xml` | 40–48 dp touch target, circular ripple, `icon_on_surface` glyph. |
 | Wallpaper swatch | `sheet_background.xml` | 48 dp circle, 2 dp `outline` border, check glyph on the active one. |
 | Empty state | `activity_main.xml` | Centred glyph + title + body + one primary CTA. |
+| Cloud sheet | `sheet_cloud.xml` | Same option-row language as the add sheet; account row first, then the two actions. |
 
 ---
 
@@ -78,9 +79,11 @@ Contrast rule: every text colour keeps at least 4.5:1 against the surface it sit
 
 1. **Library** — search field → "Recently Read" section → "Folders & Books" section → breadcrumbs.
    Tapping a folder navigates into it; tapping a PDF opens the reader.
-2. **Sheets** — add (PDF / folder), item options (rename / delete / info), background & themes.
+2. **Sheets** — add (PDF / folder), item options (rename / delete / info), background & themes, cloud backup.
 3. **Reader** — full-bleed background (image or video) → dimming overlay → PDF page → top chrome with
    title, page chip and back button. Progress is written on page change and on pause.
+4. **Cloud backup** — cloud icon in the library header → sheet with account state → back up / restore.
+   Restoring asks for confirmation first, because it replaces the library on the device.
 
 Motion follows the Material defaults; sheets slide up, ripples are bounded to the touched row, and the
 reader chrome fades with the system bars.
