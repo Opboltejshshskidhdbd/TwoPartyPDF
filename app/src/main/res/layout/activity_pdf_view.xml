@@ -6,24 +6,23 @@
     android:background="@drawable/bg_pdf_viewer">
 
     <ImageView
-        android:id="@+id/pdfCustomBackgroundImage"
+        android:id="@+id/bgImage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="centerCrop"
-        android:visibility="gone" />
+        android:contentDescription="@null"
+        android:scaleType="centerCrop" />
 
     <VideoView
-        android:id="@+id/pdfCustomBackgroundVideo"
+        android:id="@+id/bgVideo"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone" />
 
     <View
-        android:id="@+id/pdfBackgroundSoftOverlay"
+        android:id="@+id/bgOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#66000000"
-        android:visibility="gone" />
+        android:background="@color/reader_overlay" />
 
     <com.github.barteksc.pdfviewer.PDFView
         android:id="@+id/pdfView"
@@ -32,26 +31,70 @@
         android:background="@android:color/transparent" />
 
     <View
-        android:id="@+id/pdfTopScrim"
+        android:id="@+id/topScrim"
         android:layout_width="match_parent"
-        android:layout_height="96dp"
-        android:layout_gravity="top"
+        android:layout_height="132dp"
         android:background="@drawable/bg_pdf_top_scrim" />
 
-    <TextView
-        android:id="@+id/pdfTitle"
+    <LinearLayout
+        android:id="@+id/pdfTitleBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:layout_marginHorizontal="18dp"
-        android:layout_marginTop="18dp"
-        android:background="@drawable/bg_pdf_title_chip"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:paddingHorizontal="18dp"
-        android:paddingVertical="10dp"
-        android:text="Reading"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/space_md"
+        android:paddingTop="@dimen/space_md"
+        android:paddingEnd="@dimen/space_md">
+
+        <ImageButton
+            android:id="@+id/btnPdfBack"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_pdf_icon_button"
+            android:contentDescription="@string/reader_back"
+            android:padding="10dp"
+            android:src="@drawable/ic_arrow_back"
+            android:tint="#F8FAFC" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/space_sm"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pdf_title_chip"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="8dp">
+
+            <TextView
+                android:id="@+id/txtPdfTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="middle"
+                android:maxLines="1"
+                android:text="@string/reader_title_fallback"
+                android:textColor="#F8FAFC"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtPageChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_pdf_page_chip"
+                android:paddingStart="9dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="3dp"
+                android:text="1 / 1"
+                android:textColor="#E2E8F0"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

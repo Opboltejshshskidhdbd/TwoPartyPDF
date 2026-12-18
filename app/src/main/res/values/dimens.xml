@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 4dp spacing scale -->
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_sm">8dp</dimen>
+    <dimen name="space_md">12dp</dimen>
+    <dimen name="space_lg">16dp</dimen>
+    <dimen name="space_xl">24dp</dimen>
+    <dimen name="space_xxl">32dp</dimen>
+
+    <!-- Shape -->
+    <dimen name="radius_sm">12dp</dimen>
+    <dimen name="radius_md">16dp</dimen>
+    <dimen name="radius_lg">20dp</dimen>
+    <dimen name="hairline">1dp</dimen>
+
+    <!-- Layout -->
+    <dimen name="screen_gutter">20dp</dimen>
+    <dimen name="touch_target">48dp</dimen>
+    <dimen name="icon_sm">20dp</dimen>
+    <dimen name="icon_md">24dp</dimen>
+    <dimen name="icon_lg">32dp</dimen>
+    <dimen name="thumb_width">68dp</dimen>
+    <dimen name="thumb_height">84dp</dimen>
+    <dimen name="recent_thumb_width">76dp</dimen>
+    <dimen name="recent_thumb_height">96dp</dimen>
+</resources>

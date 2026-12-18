@@ -1,51 +1,154 @@
 package com.twoparty.pdfreader;
 
-import android.content.Context;
+import android.app.Activity;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.MediaController;
 import android.widget.VideoView;
 
-public class BackgroundUtils {
-    public static final String PREFS_NAME = "background_settings";
-    public static final String KEY_THEME = "theme";
-    public static final String KEY_CUSTOM_URI = "custom_uri";
-    public static final String KEY_CUSTOM_IS_VIDEO = "custom_is_video";
-    public static final String KEY_USE_SAME_PDF_BACKGROUND = "use_same_pdf_background";
+/**
+ * Theme and wallpaper preferences shared by the library and the reader.
+ */
+public final class BackgroundUtils {
+
     public static final String THEME_DEFAULT = "default";
     public static final String THEME_ANIME = "anime";
     public static final String THEME_AURORA = "aurora";
     public static final String THEME_OCEAN = "ocean";
     public static final String THEME_CUSTOM = "custom";
 
-    public static void apply(Context context, View root, ImageView imageView, VideoView videoView, View overlay, boolean pdfReader) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        boolean useSamePdfBackground = prefs.getBoolean(KEY_USE_SAME_PDF_BACKGROUND, false);
-        String theme = prefs.getString(KEY_THEME, THEME_DEFAULT);
-        String customUri = prefs.getString(KEY_CUSTOM_URI, null);
-        boolean customIsVideo = prefs.getBoolean(KEY_CUSTOM_IS_VIDEO, false);
+    private static final String PREFS = "background_settings";
+    private static final String KEY_THEME = "theme";
+    private static final String KEY_CUSTOM_URI = "custom_uri";
+    private static final String KEY_CUSTOM_IS_VIDEO = "custom_is_video";
+    private static final String KEY_USE_SAME_PDF_BACKGROUND = "use_same_pdf_background";
 
-        hideCustomBackground(imageView, videoView, overlay);
+    private BackgroundUtils() {
+    }
 
-        if (pdfReader && !useSamePdfBackground) {
-            root.setBackgroundResource(R.drawable.bg_pdf_viewer);
-            return;
+    private static SharedPreferences prefs(Activity activity) {
+        return activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+    }
+
+    public static String getTheme(Activity activity) {
+        return prefs(activity).getString(KEY_THEME, THEME_DEFAULT);
+    }
+
+    public static void setTheme(Activity activity, String theme) {
+        prefs(activity).edit().putString(KEY_THEME, theme).apply();
+    }
+
+    public static String getCustomUri(Activity activity) {
+        return prefs(activity).getString(KEY_CUSTOM_URI, null);
+    }
+
+    public static boolean isCustomVideo(Activity activity) {
+        return prefs(activity).getBoolean(KEY_CUSTOM_IS_VIDEO, false);
+    }
+
+    public static void setCustomWallpaper(Activity activity, Uri uri, boolean isVideo) {
+        prefs(activity).edit()
+                .putString(KEY_CUSTOM_URI, uri == null ? null : uri.toString())
+                .putBoolean(KEY_CUSTOM_IS_VIDEO, isVideo)
+                .putString(KEY_THEME, THEME_CUSTOM)
+                .apply();
+    }
+
+    public static boolean useSameBackgroundInReader(Activity activity) {
+        return prefs(activity).getBoolean(KEY_USE_SAME_PDF_BACKGROUND, false);
+    }
+
+    public static void setUseSameBackgroundInReader(Activity activity, boolean enabled) {
+        prefs(activity).edit().putBoolean(KEY_USE_SAME_PDF_BACKGROUND, enabled).apply();
+    }
+
+    /** Theme gradient used by the library screen. */
+    public static void applyLibrary(Activity activity, ImageView backgroundImage, VideoView backgroundVideo, View overlay) {
+        apply(activity, backgroundImage, backgroundVideo, overlay, false);
+    }
+
+    /** Theme gradient or wallpaper used behind the reader. */
+    public static void applyReader(Activity activity, ImageView backgroundImage, VideoView backgroundVideo, View overlay) {
+        apply(activity, backgroundImage, backgroundVideo, overlay, true);
+    }
+
+    private static void apply(Activity activity, ImageView backgroundImage, VideoView backgroundVideo,
+                              View overlay, boolean readerMode) {
+        String theme = getTheme(activity);
+        String customUriString = getCustomUri(activity);
+        boolean customIsVideo = isCustomVideo(activity);
+        boolean sameInReader = useSameBackgroundInReader(activity);
+
+        if (backgroundVideo != null) {
+            backgroundVideo.stopPlayback();
+            backgroundVideo.setVisibility(View.GONE);
+        }
+        if (backgroundImage != null) {
+            backgroundImage.setVisibility(View.GONE);
         }
 
-        if (THEME_CUSTOM.equals(theme) && customUri != null) {
-            root.setBackgroundResource(R.drawable.bg_app_gradient);
-            showCustomBackground(customUri, customIsVideo, imageView, videoView, overlay);
-            return;
+        boolean useCustom = customUriString != null
+                && THEME_CUSTOM.equals(theme)
+                && (!readerMode || sameInReader);
+
+        if (useCustom) {
+            Uri uri = Uri.parse(customUriString);
+            if (customIsVideo) {
+                if (showVideo(activity, backgroundVideo, uri)) {
+                    setOverlay(overlay, readerMode);
+                    return;
+                }
+            } else {
+                if (backgroundImage != null) {
+                    backgroundImage.setImageURI(uri);
+                    backgroundImage.setVisibility(View.VISIBLE);
+                    setOverlay(overlay, readerMode);
+                    return;
+                }
+            }
         }
 
-        root.setBackgroundResource(getThemeDrawable(theme));
-        if (!pdfReader && !THEME_DEFAULT.equals(theme)) {
-            overlay.setVisibility(View.VISIBLE);
+        if (backgroundImage != null) {
+            backgroundImage.setImageResource(themeDrawable(theme));
+            backgroundImage.setVisibility(View.VISIBLE);
+        }
+        setOverlay(overlay, readerMode);
+    }
+
+    private static boolean showVideo(Activity activity, VideoView videoView, Uri uri) {
+        if (videoView == null) {
+            return false;
+        }
+        try {
+            videoView.setVideoURI(uri);
+            videoView.setOnPreparedListener(player -> {
+                player.setLooping(true);
+                player.setVolume(0f, 0f);
+                videoView.start();
+            });
+            videoView.setOnErrorListener((player, what, extra) -> {
+                videoView.setVisibility(View.GONE);
+                return true;
+            });
+            videoView.setVisibility(View.VISIBLE);
+            return true;
+        } catch (RuntimeException e) {
+            videoView.setVisibility(View.GONE);
+            return false;
         }
     }
 
-    public static int getThemeDrawable(String theme) {
+    private static void setOverlay(View overlay, boolean readerMode) {
+        if (overlay == null) {
+            return;
+        }
+        overlay.setBackgroundResource(readerMode ? R.color.reader_overlay : R.color.soft_overlay);
+        overlay.setVisibility(View.VISIBLE);
+    }
+
+    public static int themeDrawable(String theme) {
         if (THEME_ANIME.equals(theme)) {
             return R.drawable.bg_theme_anime_dusk;
         }
@@ -56,28 +159,5 @@ public class BackgroundUtils {
             return R.drawable.bg_theme_ocean;
         }
         return R.drawable.bg_app_gradient;
-    }
-
-    private static void showCustomBackground(String customUri, boolean customIsVideo, ImageView imageView, VideoView videoView, View overlay) {
-        if (customIsVideo) {
-            videoView.setVideoURI(Uri.parse(customUri));
-            videoView.setOnPreparedListener(mediaPlayer -> {
-                mediaPlayer.setLooping(true);
-                mediaPlayer.setVolume(0f, 0f);
-                videoView.start();
-            });
-            videoView.setVisibility(View.VISIBLE);
-        } else {
-            imageView.setImageURI(Uri.parse(customUri));
-            imageView.setVisibility(View.VISIBLE);
-        }
-        overlay.setVisibility(View.VISIBLE);
-    }
-
-    private static void hideCustomBackground(ImageView imageView, VideoView videoView, View overlay) {
-        imageView.setVisibility(View.GONE);
-        videoView.stopPlayback();
-        videoView.setVisibility(View.GONE);
-        overlay.setVisibility(View.GONE);
     }
 }
