@@ -1,6 +1,6 @@
 package com.twoparty.pdfreader;
 
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -183,7 +183,13 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         super.onSaveInstanceState(outState);
         outState.putInt(STATE_FOLDER_ID, currentFolderId);
         outState.putString(STATE_FOLDER_NAME, currentFolderName);
-        outState.putIntArray(STATE_FOLDER_STACK, folderStack.toArray(new int[0]));
+        int[] stackArray = new int[folderStack.size()];
+        int si = 0;
+        for (int id : folderStack) {
+            stackArray[si++] = id;
+        }
+        outState.putIntArray(STATE_FOLDER_STACK, stackArray);
+        outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
         outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
     }
 
