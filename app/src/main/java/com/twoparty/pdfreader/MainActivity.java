@@ -19,7 +19,7 @@ import android.widget.VideoView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
-import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.activity.result.contracts.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -147,12 +147,17 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                                 updateSignInUI(true, accountName);
                                 toast(getString(R.string.signed_in_as, accountName));
                                 runPendingCloudAction();
+                            } else {
+                                pendingCloudAction = CLOUD_NONE;
+                                toast(getString(R.string.drive_sign_in_no_account));
                             }
                         } catch (Exception e) {
+                            pendingCloudAction = CLOUD_NONE;
                             toast(getString(R.string.drive_sign_in_failed, String.valueOf(e.getMessage())));
                         }
                     } else {
                         pendingCloudAction = CLOUD_NONE;
+                        toast(getString(R.string.drive_sign_in_cancelled));
                     }
                 });
 
@@ -530,9 +535,9 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
     private void applyBackground() {
         ImageView backgroundImage = findViewById(R.id.bgImage);
-        VideoView backgroundVideo = findViewById(R.id.bgVideo);
+        VideoView backgroundView = findViewById(R.id.bgVideo);
         View overlay = findViewById(R.id.bgOverlay);
-        BackgroundUtils.applyLibrary(this, backgroundImage, backgroundVideo, overlay);
+        BackgroundUtils.applyLibrary(this, backgroundImage, backgroundView, overlay);
     }
 
     private void tintSwatch(View swatch, int color) {

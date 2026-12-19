@@ -30,12 +30,6 @@
         android:layout_height="match_parent"
         android:background="@android:color/transparent" />
 
-    <View
-        android:id="@+id/topScrim"
-        android:layout_width="match_parent"
-        android:layout_height="132dp"
-        android:background="@drawable/bg_pdf_top_scrim" />
-
     <LinearLayout
         android:id="@+id/pdfTitleBar"
         android:layout_width="match_parent"
@@ -43,9 +37,11 @@
         android:layout_gravity="top"
         android:gravity="center_vertical"
         android:orientation="horizontal"
+        android:background="@drawable/bg_pdf_title_bar"
         android:paddingStart="@dimen/space_md"
         android:paddingTop="@dimen/space_md"
-        android:paddingEnd="@dimen/space_md">
+        android:paddingEnd="@dimen/space_md"
+        android:paddingBottom="@dimen/space_sm">
 
         <ImageButton
             android:id="@+id/btnPdfBack"
