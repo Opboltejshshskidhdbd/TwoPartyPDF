@@ -33,7 +33,7 @@ dependencies {
     // Source: https://mvnrepository.com/artifact/com.github.barteksc/android-pdf-viewer
     implementation 'com.github.mhiew:android-pdf-viewer:3.2.0-beta.3'
     
-    implementation libs['androidx-activity']
+    implementation libs.androidx.activity
     implementation libs.androidx.appcompat
     implementation libs.androidx.constraintlayout
     implementation libs.androidx.recyclerview
