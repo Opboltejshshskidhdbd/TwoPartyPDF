@@ -13,10 +13,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-desktop:
+    name: Build Windows desktop app
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build desktop application
+        run: .\gradlew.bat --configure-on-demand :desktop:fatJar
+
+      - name: Package Windows app image
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/build/jpackage-input | Out-Null
+          Copy-Item desktop/build/libs/TwoPartyPDF-desktop.jar desktop/build/jpackage-input/
+          jpackage `
+            --type app-image `
+            --name TwoPartyPDF `
+            --input desktop/build/jpackage-input `
+            --main-jar TwoPartyPDF-desktop.jar `
+            --main-class com.twoparty.pdfreader.desktop.DesktopAppKt `
+            --app-version 1.0.0 `
+            --dest desktop/build/installer
+          Compress-Archive `
+            -Path desktop/build/installer/TwoPartyPDF `
+            -DestinationPath desktop/build/TwoPartyPDF-Windows-x64.zip `
+            -Force
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: TwoPartyPDF-Windows-x64
+          path: desktop/build/TwoPartyPDF-Windows-x64.zip
+          if-no-files-found: error
+
   release:
     name: Build APK and publish GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: windows-desktop
 
     steps:
       - name: Checkout
@@ -32,6 +77,12 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Download Windows desktop build
+        uses: actions/download-artifact@v4
+        with:
+          name: TwoPartyPDF-Windows-x64
+          path: windows-artifact
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
@@ -41,6 +92,7 @@ jobs:
         run: |
           mkdir -p release-assets
           cp app/build/outputs/apk/debug/app-debug.apk "release-assets/TwoPartyPDF-${VERSION_NAME}-debug.apk"
+          cp windows-artifact/TwoPartyPDF-Windows-x64.zip "release-assets/TwoPartyPDF-${VERSION_NAME}-Windows-x64.zip"
           ls -lh release-assets/
 
       - name: Publish GitHub Release
@@ -54,18 +106,19 @@ jobs:
 
           - Commit: ${{ github.sha }}
           - Minimum Android version: Android 8.0 (API 26)
-          - APK type: debug-signed, install it directly on your device.
+          - Android APK: debug-signed, install it directly on your device.
+          - Windows desktop: unzip the x64 bundle and launch `TwoPartyPDF.exe`.
 
-          Download `TwoPartyPDF-v1.0.0-debug.apk` from the assets below, then open it and allow
+          Download the Android APK and Windows bundle from the assets below. Open the APK and allow
           "install from unknown sources" if Android asks.
           EOF
           )
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/*.apk --clobber
+            gh release upload "$TAG" release-assets/* --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
           else
-            gh release create "$TAG" release-assets/*.apk \
+            gh release create "$TAG" release-assets/* \
               --title "$TITLE" \
               --notes "$NOTES" \
               --target "${{ github.sha }}"

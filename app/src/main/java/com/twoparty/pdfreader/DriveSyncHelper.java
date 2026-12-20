@@ -8,8 +8,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -28,6 +30,9 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -37,6 +42,8 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Google Sign-In and Google Drive backup/restore for the TwoPartyPDF library.
@@ -45,9 +52,9 @@ import java.util.Collections;
  * Drive actually accepts is minted separately through the Identity AuthorizationClient
  * for the drive.file scope; an ID token is never used as a bearer token.
  *
- * The backup is a single JSON document ("twopartypdf_library_backup.json") created in the
- * user's Drive and updated in place on later backups. Only files this app created are
- * visible, because of the drive.file scope.
+ * The library index is stored in "twopartypdf_library_backup.json"; each PDF is uploaded as a
+ * separate Drive file and its Drive ID is recorded in that index. Later backups update those
+ * files in place. Only files this app created are visible, because of the drive.file scope.
  */
 public class DriveSyncHelper {
 
@@ -260,8 +267,11 @@ public class DriveSyncHelper {
     }
 
     private void runBackup(String accessToken) throws Exception {
-        String jsonPayload = exportLibraryToJson();
         String fileId = findBackupFileId(accessToken);
+        Map<Integer, String> previousPdfIds = fileId == null
+                ? Collections.emptyMap()
+                : readPdfIds(downloadDriveFile(accessToken, fileId));
+        String jsonPayload = exportLibraryToJson(accessToken, previousPdfIds);
         if (fileId != null) {
             updateDriveFile(accessToken, fileId, jsonPayload);
         } else {
@@ -280,12 +290,100 @@ public class DriveSyncHelper {
             throw new IOException(context.getString(R.string.drive_no_backup));
         }
         String jsonPayload = downloadDriveFile(accessToken, fileId);
-        importLibraryFromJson(jsonPayload);
+        File restoreDirectory = new File(context.getFilesDir(),
+                "drive-restored-" + System.currentTimeMillis());
+        if (!restoreDirectory.mkdirs()) {
+            throw new IOException("Could not prepare local PDF storage for restore");
+        }
+        try {
+            String restoredJson = downloadPdfFiles(accessToken, jsonPayload, restoreDirectory);
+            importLibraryFromJson(restoredJson);
+            removeOldRestoreDirectories(restoreDirectory);
+        } catch (Exception e) {
+            deleteDirectory(restoreDirectory);
+            throw e;
+        }
         mainHandler.post(() -> {
             if (listener != null) {
                 listener.onRestoreDone();
             }
         });
+    }
+
+    private String downloadPdfFiles(String accessToken, String jsonPayload, File restoreDirectory)
+            throws Exception {
+        JSONObject root = new JSONObject(jsonPayload);
+        JSONArray items = root.optJSONArray("items");
+        if (items == null) {
+            items = root.optJSONArray("library");
+        }
+        if (items == null) {
+            throw new IOException(context.getString(R.string.drive_invalid_backup));
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            String driveFileId = item.optString("driveFileId", "");
+            if (driveFileId.isEmpty()) {
+                if (!item.isNull("path") && !item.optString("path", "").isEmpty()) {
+                    validateLegacyPdfPath(item);
+                }
+                continue;
+            }
+            int itemId = item.optInt("id", 0);
+            if (itemId <= 0) {
+                throw new IOException(context.getString(R.string.drive_invalid_backup));
+            }
+            File pdf = new File(restoreDirectory, "pdf-" + itemId + ".pdf");
+            downloadDrivePdf(accessToken, driveFileId, pdf);
+            item.put("path", Uri.fromFile(pdf).toString());
+        }
+        root.put("items", items);
+        root.remove("library");
+        return root.toString();
+    }
+
+    private void validateLegacyPdfPath(JSONObject item) throws IOException {
+        String path = item.optString("path", "");
+        try (InputStream input = context.getContentResolver().openInputStream(Uri.parse(path))) {
+            if (input == null) {
+                throw new IOException("No PDF stream");
+            }
+        } catch (Exception e) {
+            String name = item.optString("name", "PDF");
+            throw new IOException(context.getString(R.string.drive_legacy_pdf_missing, name), e);
+        }
+    }
+
+    private void removeOldRestoreDirectories(File keepDirectory) {
+        File[] children = context.getFilesDir().listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().startsWith("drive-restored-")
+                    && !child.equals(keepDirectory) && !deleteDirectory(child)) {
+                Log.w(TAG, "Could not remove an older restored-PDF directory");
+            }
+        }
+    }
+
+    private boolean deleteDirectory(File directory) {
+        File[] children = directory.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory()) {
+                    if (!deleteDirectory(child)) {
+                        return false;
+                    }
+                } else if (!child.delete()) {
+                    return false;
+                }
+            }
+        }
+        return directory.delete();
     }
 
     private void failPending(String error) {
@@ -395,6 +493,31 @@ public class DriveSyncHelper {
         }
     }
 
+    private void downloadDrivePdf(String accessToken, String fileId, File destination) throws Exception {
+        URL url = new URL(DRIVE_API_BASE + "/files/" + fileId + "?alt=media");
+        HttpURLConnection conn = openGet(url, accessToken);
+        try {
+            conn.setReadTimeout(120000);
+            conn.setRequestProperty("Accept", "application/pdf");
+            int responseCode = conn.getResponseCode();
+            if (responseCode < 200 || responseCode >= 300) {
+                throw new IOException("Drive PDF download failed: HTTP " + responseCode + " "
+                        + readBody(conn.getErrorStream()));
+            }
+            try (InputStream input = conn.getInputStream();
+                 OutputStream output = new FileOutputStream(destination)) {
+                copyStream(input, output);
+            }
+        } catch (Exception e) {
+            if (destination.exists() && !destination.delete()) {
+                Log.w(TAG, "Could not remove a partial restored PDF");
+            }
+            throw e;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     private HttpURLConnection openGet(URL url, String accessToken) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
@@ -445,12 +568,12 @@ public class DriveSyncHelper {
     /*  Library export / import                                           */
     /* ------------------------------------------------------------------ */
 
-    private String exportLibraryToJson() throws Exception {
+    private String exportLibraryToJson(String accessToken, Map<Integer, String> previousPdfIds) throws Exception {
         DBHelper helper = new DBHelper(context);
         try {
             SQLiteDatabase db = helper.getReadableDatabase();
             JSONObject root = new JSONObject();
-            root.put("version", 1);
+            root.put("version", 2);
             root.put("app", context.getPackageName());
             root.put("exportedAt", System.currentTimeMillis());
 
@@ -458,11 +581,21 @@ public class DriveSyncHelper {
             try (Cursor c = db.query("items", new String[]{"ID", "NAME", "PATH", "PARENT_ID"},
                     null, null, null, null, "ID ASC")) {
                 while (c.moveToNext()) {
+                    int itemId = c.getInt(0);
+                    String name = c.getString(1);
+                    String path = c.isNull(2) ? null : c.getString(2);
                     JSONObject item = new JSONObject();
-                    item.put("id", c.getInt(0));
-                    item.put("name", c.getString(1));
-                    item.put("path", c.isNull(2) ? JSONObject.NULL : c.getString(2));
+                    item.put("id", itemId);
+                    item.put("name", name);
                     item.put("parentId", c.getInt(3));
+                    if (path == null) {
+                        item.put("path", JSONObject.NULL);
+                    } else {
+                        String driveFileId = uploadPdfFile(accessToken, itemId, name, path,
+                                previousPdfIds.get(itemId));
+                        item.put("path", JSONObject.NULL);
+                        item.put("driveFileId", driveFileId);
+                    }
                     items.put(item);
                 }
             }
@@ -483,6 +616,215 @@ public class DriveSyncHelper {
             return root.toString();
         } finally {
             helper.close();
+        }
+    }
+
+    private Map<Integer, String> readPdfIds(String jsonPayload) throws Exception {
+        JSONObject root = new JSONObject(jsonPayload);
+        JSONArray items = root.optJSONArray("items");
+        if (items == null) {
+            items = root.optJSONArray("library");
+        }
+        Map<Integer, String> fileIds = new HashMap<>();
+        if (items == null) {
+            return fileIds;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            int itemId = item.optInt("id", 0);
+            String driveFileId = item.optString("driveFileId", "");
+            if (itemId > 0 && !driveFileId.isEmpty()) {
+                fileIds.put(itemId, driveFileId);
+            }
+        }
+        return fileIds;
+    }
+
+    private String uploadPdfFile(String accessToken, int itemId, String name, String path,
+                                 @Nullable String existingFileId) throws Exception {
+        Uri uri = Uri.parse(path);
+        long size = getContentSize(uri);
+        File stagedFile = null;
+        InputStream input = null;
+        try {
+            if (size < 0) {
+                stagedFile = File.createTempFile("twopartypdf-", ".pdf", context.getCacheDir());
+                try (InputStream source = context.getContentResolver().openInputStream(uri);
+                     OutputStream output = new FileOutputStream(stagedFile)) {
+                    if (source == null) {
+                        throw new IOException("Could not read PDF: " + name);
+                    }
+                    copyStream(source, output);
+                }
+                size = stagedFile.length();
+                input = new FileInputStream(stagedFile);
+            } else {
+                input = context.getContentResolver().openInputStream(uri);
+            }
+            if (input == null || size <= 0) {
+                throw new IOException("Could not read PDF: " + name);
+            }
+            String driveName = name.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+                    ? "TwoPartyPDF " + itemId + " - " + name
+                    : "TwoPartyPDF " + itemId + " - " + name + ".pdf";
+            return resumableUpload(accessToken, input, size, itemId, driveName, existingFileId);
+        } finally {
+            if (input != null) {
+                input.close();
+            }
+            if (stagedFile != null && !stagedFile.delete()) {
+                Log.w(TAG, "Could not remove a staged PDF after upload");
+            }
+        }
+    }
+
+    private long getContentSize(Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+                new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                return cursor.getLong(0);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not read PDF size from its provider", e);
+        }
+        return -1;
+    }
+
+    private String resumableUpload(String accessToken, InputStream input, long totalSize, int itemId,
+                                   String fileName, @Nullable String existingFileId) throws Exception {
+        JSONObject metadata = new JSONObject()
+                .put("name", fileName)
+                .put("mimeType", "application/pdf")
+                .put("appProperties", new JSONObject().put("twoPartyItemId", String.valueOf(itemId)));
+        String uploadPath = existingFileId == null
+                ? "/files?uploadType=resumable&fields=id"
+                : "/files/" + existingFileId + "?uploadType=resumable&fields=id";
+        URL initiationUrl = new URL(DRIVE_UPLOAD_BASE + uploadPath);
+        HttpURLConnection initiation = (HttpURLConnection) initiationUrl.openConnection();
+        String sessionUrl;
+        try {
+            initiation.setRequestMethod(existingFileId == null ? "POST" : "PATCH");
+            initiation.setConnectTimeout(20000);
+            initiation.setReadTimeout(120000);
+            initiation.setDoOutput(true);
+            initiation.setRequestProperty("Authorization", "Bearer " + accessToken);
+            initiation.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            initiation.setRequestProperty("X-Upload-Content-Type", "application/pdf");
+            initiation.setRequestProperty("X-Upload-Content-Length", String.valueOf(totalSize));
+            byte[] metadataBytes = metadata.toString().getBytes(StandardCharsets.UTF_8);
+            initiation.setFixedLengthStreamingMode(metadataBytes.length);
+            try (OutputStream out = initiation.getOutputStream()) {
+                out.write(metadataBytes);
+            }
+            int responseCode = initiation.getResponseCode();
+            if (responseCode == 404 && existingFileId != null) {
+                return resumableUpload(accessToken, input, totalSize, itemId, fileName, null);
+            }
+            if (responseCode < 200 || responseCode >= 300) {
+                throw new IOException("Drive upload session failed: HTTP " + responseCode + " "
+                        + readBody(initiation.getErrorStream()));
+            }
+            sessionUrl = initiation.getHeaderField("Location");
+            if (sessionUrl == null || sessionUrl.isEmpty()) {
+                throw new IOException("Drive did not return an upload session");
+            }
+        } finally {
+            initiation.disconnect();
+        }
+
+        final int chunkSize = 8 * 1024 * 1024;
+        long offset = 0;
+        while (offset < totalSize) {
+            int length = (int) Math.min(chunkSize, totalSize - offset);
+            byte[] chunk = readChunk(input, length);
+            int chunkOffset = 0;
+            int retriesWithoutProgress = 0;
+            while (chunkOffset < length) {
+                long requestStart = offset + chunkOffset;
+                int requestLength = length - chunkOffset;
+                HttpURLConnection upload = (HttpURLConnection) new URL(sessionUrl).openConnection();
+                try {
+                    upload.setRequestMethod("PUT");
+                    upload.setInstanceFollowRedirects(false);
+                    upload.setConnectTimeout(20000);
+                    upload.setReadTimeout(120000);
+                    upload.setDoOutput(true);
+                    upload.setFixedLengthStreamingMode(requestLength);
+                    upload.setRequestProperty("Authorization", "Bearer " + accessToken);
+                    upload.setRequestProperty("Content-Type", "application/pdf");
+                    upload.setRequestProperty("Content-Range", "bytes " + requestStart + "-"
+                            + (requestStart + requestLength - 1) + "/" + totalSize);
+                    try (OutputStream out = upload.getOutputStream()) {
+                        out.write(chunk, chunkOffset, requestLength);
+                    }
+                    int responseCode = upload.getResponseCode();
+                    if (responseCode == 308) {
+                        long acknowledged = parseAcknowledgedBytes(upload.getHeaderField("Range"));
+                        if (acknowledged < requestStart) {
+                            if (++retriesWithoutProgress > 2) {
+                                throw new IOException("Drive upload did not accept the PDF chunk");
+                            }
+                            continue;
+                        }
+                        retriesWithoutProgress = 0;
+                        chunkOffset = (int) Math.min(length, acknowledged - offset + 1);
+                    } else if (responseCode >= 200 && responseCode < 300) {
+                        String response = readBody(upload.getInputStream());
+                        JSONObject result = new JSONObject(response);
+                        String uploadedId = result.optString("id", existingFileId);
+                        if (uploadedId == null || uploadedId.isEmpty()) {
+                            throw new IOException("Drive uploaded the PDF without returning its file id");
+                        }
+                        return uploadedId;
+                    } else {
+                        throw new IOException("Drive PDF upload failed: HTTP " + responseCode + " "
+                                + readBody(upload.getErrorStream()));
+                    }
+                } finally {
+                    upload.disconnect();
+                }
+            }
+            offset += length;
+        }
+        throw new IOException("Drive did not complete the PDF upload");
+    }
+
+    private long parseAcknowledgedBytes(@Nullable String range) {
+        if (range == null) {
+            return -1;
+        }
+        int separator = range.lastIndexOf('-');
+        if (separator < 0) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(range.substring(separator + 1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private byte[] readChunk(InputStream input, int length) throws IOException {
+        byte[] chunk = new byte[length];
+        int offset = 0;
+        while (offset < length) {
+            int count = input.read(chunk, offset, length - offset);
+            if (count < 0) {
+                throw new IOException("PDF ended before Drive upload completed");
+            }
+            offset += count;
+        }
+        return chunk;
+    }
+
+    private void copyStream(InputStream input, OutputStream output) throws IOException {
+        byte[] buffer = new byte[32 * 1024];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            output.write(buffer, 0, count);
         }
     }
 

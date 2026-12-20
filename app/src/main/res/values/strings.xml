@@ -76,6 +76,9 @@
     <string name="reader_title_fallback">Reading PDF</string>
     <string name="reader_back">Back to library</string>
     <string name="reader_page_indicator">%1$d / %2$d</string>
+    <string name="reader_previous_page">Previous page</string>
+    <string name="reader_next_page">Next page</string>
+    <string name="reader_swipe_hint">Swipe to turn pages</string>
     <string name="recent_page_known">Page %1$d/%2$d</string>
     <string name="recent_page_unknown">Page %1$d</string>
     <string name="pdf_info_title">Document info</string>
@@ -103,11 +106,11 @@
     <string name="not_signed_in">Not signed in</string>
     <string name="cloud_sheet_title">Cloud backup</string>
     <string name="cloud_sheet_body">Keep your library safe in Google Drive, so it survives a reinstall.</string>
-    <string name="cloud_sheet_note">Backups only store your library list and reading progress. The PDF files themselves stay on this device.</string>
+    <string name="cloud_sheet_note">Backups include your library, reading progress, and PDF files. PDFs use your Google Drive storage.</string>
     <string name="option_backup">Back up to Google Drive</string>
-    <string name="option_backup_desc">Save folders and reading progress now</string>
+    <string name="option_backup_desc">Save PDFs, folders, and reading progress now</string>
     <string name="option_restore">Restore from Google Drive</string>
-    <string name="option_restore_desc">Replace this library with the last backup</string>
+    <string name="option_restore_desc">Restore PDFs, folders, and progress from Drive</string>
     <string name="drive_restore_warning">Restoring replaces the library on this device with the backup from Google Drive. Your local changes are lost.</string>
     <string name="drive_backup">Back up library to Google Drive</string>
     <string name="drive_restore">Restore from Google Drive</string>
@@ -125,4 +128,5 @@
     <string name="drive_no_token">Google did not return an access token for Google Drive</string>
     <string name="drive_consent_cancelled">Drive permission was not granted</string>
     <string name="drive_invalid_backup">That backup file could not be read</string>
+    <string name="drive_legacy_pdf_missing">This older backup has no Drive copy of “%1$s”, and its original file is unavailable on this device.</string>
 </resources>
