@@ -32,6 +32,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes;
+import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Task;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
@@ -134,37 +136,56 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         signInLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
-                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
-                        try {
-                            Task<GoogleSignInAccount> signInTask =
-                                    GoogleSignIn.getSignedInAccountFromIntent(result.getData());
-                            if (!signInTask.isSuccessful()) {
-                                Exception signInError = signInTask.getException();
-                                throw signInError != null
-                                        ? signInError
-                                        : new IllegalStateException("Google Sign-In failed without an error");
-                            }
-                            GoogleSignInAccount acct = signInTask.getResult();
-                            if (acct != null) {
-                                driveSync.setListener(syncListener);
-                                String accountName = acct.getAccount() != null && acct.getAccount().name != null
-                                        ? acct.getAccount().name
-                                        : acct.getEmail();
-                                updateSignInUI(true, accountName);
-                                toast(getString(R.string.signed_in_as, accountName));
-                                runPendingCloudAction();
-                            } else {
-                                pendingCloudAction = CLOUD_NONE;
-                                toast(getString(R.string.drive_sign_in_no_account));
-                            }
-                        } catch (Exception e) {
-                            pendingCloudAction = CLOUD_NONE;
-                            String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                            toast(getString(R.string.drive_sign_in_failed, error));
-                        }
-                    } else {
+                    if (result.getData() == null) {
                         pendingCloudAction = CLOUD_NONE;
-                        toast(getString(R.string.drive_sign_in_cancelled));
+                        toast(getString(result.getResultCode() == Activity.RESULT_CANCELED
+                                ? R.string.drive_sign_in_cancelled
+                                : R.string.drive_sign_in_no_account));
+                        return;
+                    }
+                    try {
+                        Task<GoogleSignInAccount> signInTask =
+                                GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+                        if (!signInTask.isSuccessful()) {
+                            Exception signInError = signInTask.getException();
+                            if (signInError instanceof ApiException
+                                    && ((ApiException) signInError).getStatusCode()
+                                    == GoogleSignInStatusCodes.SIGN_IN_CANCELLED) {
+                                pendingCloudAction = CLOUD_NONE;
+                                toast(getString(R.string.drive_sign_in_cancelled));
+                                return;
+                            }
+                            throw signInError != null
+                                    ? signInError
+                                    : new IllegalStateException("Google Sign-In failed without an error");
+                        }
+                        GoogleSignInAccount acct = signInTask.getResult();
+                        if (acct == null) {
+                            pendingCloudAction = CLOUD_NONE;
+                            toast(getString(R.string.drive_sign_in_no_account));
+                            return;
+                        }
+                        driveSync.setListener(syncListener);
+                        String accountName = acct.getAccount() != null && acct.getAccount().name != null
+                                ? acct.getAccount().name
+                                : acct.getEmail();
+                        updateSignInUI(true, accountName);
+                        toast(getString(R.string.signed_in_as, accountName));
+                        runPendingCloudAction();
+                    } catch (Exception e) {
+                        pendingCloudAction = CLOUD_NONE;
+                        String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        if (e instanceof ApiException) {
+                            ApiException apiException = (ApiException) e;
+                            String statusMessage = apiException.getStatus().getStatusMessage();
+                            if (statusMessage == null || statusMessage.trim().isEmpty()) {
+                                statusMessage = error;
+                            }
+                            error = getString(R.string.drive_sign_in_status,
+                                    apiException.getStatusCode(), statusMessage);
+                        }
+                        Toast.makeText(MainActivity.this,
+                                getString(R.string.drive_sign_in_failed, error), Toast.LENGTH_LONG).show();
                     }
                 });
 

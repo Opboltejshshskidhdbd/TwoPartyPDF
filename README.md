@@ -142,6 +142,11 @@ signed by the runner, so Google sign-in requires a stable signing key configured
 otherwise build locally with the same key registered in Google Cloud. Without a matching Android
 OAuth client, sign-in fails while offline reading remains available.
 
+If sign-in reports **Google status 10 (DEVELOPER_ERROR)**, verify the OAuth client's package name and
+SHA-1 against the APK you installed. `apksigner verify --print-certs <apk>` prints that APK's
+certificate fingerprint. If the consent screen is in testing mode, also add the signing-in Google
+account as a test user. Status 12501 indicates an actual sign-in cancellation.
+
 ---
 
 ## Privacy & permissions
