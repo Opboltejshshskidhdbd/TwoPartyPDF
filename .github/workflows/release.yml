@@ -17,6 +17,8 @@ jobs:
     name: Build Windows desktop app
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.GOOGLE_DESKTOP_CLIENT_ID }}
 
     steps:
       - name: Checkout
@@ -29,6 +31,13 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Require desktop OAuth client
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_ID)) {
+            throw "Set the repository Actions variable GOOGLE_DESKTOP_CLIENT_ID to the Desktop OAuth client ID."
+          }
+
       - name: Build desktop application
         run: .\gradlew.bat --configure-on-demand :desktop:fatJar
 
@@ -39,6 +48,7 @@ jobs:
           Copy-Item desktop/build/libs/TwoPartyPDF-desktop.jar desktop/build/jpackage-input/
           jpackage `
             --type app-image `
+            --add-modules jdk.httpserver `
             --name TwoPartyPDF `
             --input desktop/build/jpackage-input `
             --main-jar TwoPartyPDF-desktop.jar `
@@ -58,10 +68,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Build APK and publish GitHub Release
+    name: Build signed APK and publish GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: windows-desktop
+    env:
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: twopartypdf-release
 
     steps:
       - name: Checkout
@@ -77,21 +91,32 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "Configure the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD repository secrets."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/twopartypdf-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/twopartypdf-release.jks" >> "$GITHUB_ENV"
+
       - name: Download Windows desktop build
         uses: actions/download-artifact@v4
         with:
           name: TwoPartyPDF-Windows-x64
           path: windows-artifact
 
-      - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Build signed release APK
+        run: ./gradlew :app:assembleRelease --stacktrace
 
       - name: Stage release asset
         env:
           VERSION_NAME: v1.0.0
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk "release-assets/TwoPartyPDF-${VERSION_NAME}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/TwoPartyPDF-${VERSION_NAME}.apk"
           cp windows-artifact/TwoPartyPDF-Windows-x64.zip "release-assets/TwoPartyPDF-${VERSION_NAME}-Windows-x64.zip"
           ls -lh release-assets/
 
@@ -106,7 +131,7 @@ jobs:
 
           - Commit: ${{ github.sha }}
           - Minimum Android version: Android 8.0 (API 26)
-          - Android APK: debug-signed, install it directly on your device.
+          - Android APK: signed with the configured release key, install it directly on your device.
           - Windows desktop: unzip the x64 bundle and launch `TwoPartyPDF.exe`.
 
           Download the Android APK and Windows bundle from the assets below. Open the APK and allow

@@ -16,6 +16,19 @@ application {
 
 dependencies {
     implementation libs.pdfbox
+    implementation libs.gson
+    implementation project(':sync-core')
+}
+
+def googleDesktopClientId = providers.gradleProperty('googleDesktopClientId')
+        .orElse(providers.environmentVariable('GOOGLE_DESKTOP_CLIENT_ID'))
+        .getOrElse('')
+
+tasks.named('processResources') {
+    inputs.property('googleDesktopClientId', googleDesktopClientId)
+    filesMatching('google-oauth.properties') {
+        expand(googleDesktopClientId: googleDesktopClientId)
+    }
 }
 
 tasks.register('fatJar', Jar) {

@@ -134,4 +134,20 @@
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtSyncStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="76dp"
+        android:layout_marginEnd="@dimen/screen_gutter"
+        android:background="@drawable/bg_pdf_page_chip"
+        android:paddingStart="10dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="5dp"
+        android:textColor="#E2E8F0"
+        android:textSize="11sp"
+        android:visibility="gone" />
 </FrameLayout>

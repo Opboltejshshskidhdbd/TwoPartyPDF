@@ -13,12 +13,15 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JFileChooser
 import javax.swing.JFrame
 import javax.swing.JLabel
+import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.KeyStroke
@@ -48,9 +51,23 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
     private val previousButton = createButton("Previous")
     private val nextButton = createButton("Next")
     private val openButton = createButton("Open PDF", primary = true)
+    private val openSyncedButton = createButton("Synced PDFs")
+    private val syncButton = createButton("Sync with Drive")
+    private val syncStatus = JLabel("Sign in to sync with Android")
+    private val driveSync = DesktopDriveSync()
+    private val syncWorker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "two-party-drive-sync").apply { isDaemon = true }
+    }
+    private val syncScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "two-party-sync-monitor").apply { isDaemon = true }
+    }
+    private val syncInProgress = AtomicBoolean(false)
+    private val syncAgain = AtomicBoolean(false)
+    private val syncMonitorStarted = AtomicBoolean(false)
 
     private var document: PDDocument? = null
     private var pageIndex = 0
+    private var currentSyncId: String? = null
 
     init {
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
@@ -67,15 +84,21 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         previousButton.addActionListener { showPage(pageIndex - 1) }
         nextButton.addActionListener { showPage(pageIndex + 1) }
         openButton.addActionListener { choosePdf() }
+        openSyncedButton.addActionListener { chooseSyncedPdf() }
+        syncButton.addActionListener { syncNow(allowInteractiveSignIn = true) }
         updateNavigation()
+        startSyncMonitor()
 
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(event: WindowEvent) {
+                saveProgress()
                 val currentDocument = document
                 worker.submit {
                     currentDocument?.close()
                 }
                 worker.shutdown()
+                syncWorker.shutdown()
+                syncScheduler.shutdownNow()
                 dispose()
             }
         })
@@ -113,7 +136,12 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         identity.add(titles, BorderLayout.CENTER)
 
         header.add(identity, BorderLayout.CENTER)
-        header.add(openButton, BorderLayout.EAST)
+        val actions = JPanel()
+        actions.background = surface
+        actions.add(openSyncedButton)
+        actions.add(syncButton)
+        actions.add(openButton)
+        header.add(actions, BorderLayout.EAST)
         return header
     }
 
@@ -153,6 +181,9 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         controls.add(pageLabel)
         controls.add(nextButton)
         footer.add(controls, BorderLayout.CENTER)
+        syncStatus.foreground = mutedText
+        syncStatus.font = syncStatus.font.deriveFont(11f)
+        footer.add(syncStatus, BorderLayout.EAST)
 
         openFileLabel = fileLabel
         return footer
@@ -166,11 +197,56 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         chooser.fileFilter = FileNameExtensionFilter("PDF documents (*.pdf)", "pdf")
         chooser.isAcceptAllFileFilterUsed = false
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            loadPdf(chooser.selectedFile)
+            try {
+                val (syncId, managedPath) = driveSync.addPdf(chooser.selectedFile.toPath())
+                loadPdf(managedPath.toFile(), syncId)
+                scheduleSync()
+            } catch (error: Exception) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    error.message ?: "Could not add this PDF to your library.",
+                    "Could not open PDF",
+                    JOptionPane.ERROR_MESSAGE
+                )
+            }
         }
     }
 
-    private fun loadPdf(file: File) {
+    private fun chooseSyncedPdf() {
+        val data = try {
+            driveSync.load()
+        } catch (error: Exception) {
+            showSyncStatus("Could not read the local library")
+            return
+        }
+        val available = data.manifest.items.filter { data.localPaths[it.syncId]?.let { path ->
+            java.nio.file.Files.isRegularFile(path)
+        } == true }
+        if (available.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                this,
+                "Sync with Drive to bring your phone's PDFs to this PC.",
+                "No synced PDFs yet",
+                JOptionPane.INFORMATION_MESSAGE
+            )
+            return
+        }
+        val labels = available.mapIndexed { index, item -> "${item.name}  [${index + 1}]" }.toTypedArray()
+        val selectedLabel = JOptionPane.showInputDialog(
+            this,
+            "Choose a PDF from your synced library",
+            "Synced PDFs",
+            JOptionPane.PLAIN_MESSAGE,
+            null,
+            labels,
+            labels.first()
+        ) as? String ?: return
+        val selected = available.getOrNull(labels.indexOf(selectedLabel)) ?: return
+        val path = data.localPaths[selected.syncId] ?: return
+        loadPdf(path.toFile(), selected.syncId)
+    }
+
+    private fun loadPdf(file: File, syncId: String) {
         openButton.isEnabled = false
         pageLabel.text = "Opening PDF..."
         worker.submit {
@@ -188,14 +264,16 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
             SwingUtilities.invokeLater {
                 val oldDocument = document
                 document = opened
-                pageIndex = 0
+                currentSyncId = syncId
+                pageIndex = (driveSync.lastPage(syncId) - 1).coerceIn(0, opened.numberOfPages - 1)
                 openFileLabel.text = file.name
                 imageLabel.text = "Rendering page..."
                 imageLabel.icon = null
                 openButton.isEnabled = true
                 oldDocument?.close()
                 updateNavigation()
-                renderCurrentPage(opened, 0)
+                saveProgress()
+                renderCurrentPage(opened, pageIndex)
             }
         }
     }
@@ -207,6 +285,7 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         imageLabel.text = "Rendering page..."
         imageLabel.icon = null
         updateNavigation()
+        saveProgress()
         renderCurrentPage(currentDocument, index)
     }
 
@@ -246,6 +325,76 @@ private class ReaderWindow : JFrame("TwoPartyPDF") {
         if (pageCount > 0) {
             pageLabel.text = "Page ${pageIndex + 1} of $pageCount"
         }
+    }
+
+    private fun saveProgress() {
+        val syncId = currentSyncId ?: return
+        driveSync.saveProgress(syncId, pageIndex + 1)
+        scheduleSync()
+    }
+
+    private fun startSyncMonitor() {
+        if (!driveSync.isConfigured()) {
+            showSyncStatus("Drive OAuth client is not configured")
+            return
+        }
+        if (driveSync.isSignedIn()) {
+            syncNow()
+            startPeriodicSync()
+        } else {
+            showSyncStatus("Sign in to sync with Android")
+        }
+    }
+
+    private fun scheduleSync() {
+        if (!driveSync.isSignedIn() || !driveSync.isConfigured()) return
+        syncScheduler.schedule({ syncNow() }, 2, TimeUnit.SECONDS)
+    }
+
+    private fun startPeriodicSync() {
+        if (!syncMonitorStarted.compareAndSet(false, true)) return
+        syncScheduler.scheduleWithFixedDelay({ syncNow() }, 20, 20, TimeUnit.SECONDS)
+    }
+
+    private fun syncNow(allowInteractiveSignIn: Boolean = false) {
+        if (!driveSync.isConfigured()) {
+            showSyncStatus("Drive OAuth client is not configured")
+            return
+        }
+        if (!allowInteractiveSignIn && !driveSync.isSignedIn()) {
+            showSyncStatus("Sign in to sync with Android")
+            return
+        }
+        if (!syncInProgress.compareAndSet(false, true)) {
+            syncAgain.set(true)
+            return
+        }
+        showSyncStatus("Syncing with Google Drive…")
+        syncWorker.submit {
+            try {
+                val synced = driveSync.sync(allowInteractiveSignIn)
+                val count = synced.manifest.items.count { !it.isFolder }
+                startPeriodicSync()
+                SwingUtilities.invokeLater {
+                    showSyncStatus("Synced $count PDFs")
+                }
+            } catch (error: Exception) {
+                val reason = error.message?.takeIf { it.isNotBlank() } ?: "Connection unavailable"
+                SwingUtilities.invokeLater {
+                    showSyncStatus("Offline or sync failed — retrying")
+                    syncStatus.toolTipText = reason
+                }
+            } finally {
+                syncInProgress.set(false)
+                if (syncAgain.getAndSet(false)) {
+                    scheduleSync()
+                }
+            }
+        }
+    }
+
+    private fun showSyncStatus(message: String) {
+        SwingUtilities.invokeLater { syncStatus.text = message }
     }
 
     private fun installKeyboardShortcuts() {
