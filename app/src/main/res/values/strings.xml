@@ -123,6 +123,7 @@
     <string name="drive_no_backup">No backup found on Google Drive</string>
     <string name="drive_signed_out">Please sign in to back up or restore</string>
     <string name="drive_sign_in_failed">Sign-in failed: %1$s</string>
+    <string name="drive_sign_in_status">Google status %1$d: %2$s</string>
     <string name="drive_sign_in_cancelled">Sign-in was cancelled</string>
     <string name="drive_sign_in_no_account">No Google account was returned</string>
     <string name="drive_no_token">Google did not return an access token for Google Drive</string>
