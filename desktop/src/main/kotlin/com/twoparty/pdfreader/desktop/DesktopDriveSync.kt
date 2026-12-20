@@ -177,7 +177,7 @@ class DesktopDriveSync {
             listOf(merged, concurrentChanges.manifest),
             merged.deviceId,
         )
-        val latestPaths = concurrentChanges.localPaths + resolvedPaths
+        val latestPaths = (concurrentChanges.localPaths + resolvedPaths).toMutableMap()
         val latest = DesktopSyncData(latestManifest, latestPaths)
         save(latest)
         return latest
