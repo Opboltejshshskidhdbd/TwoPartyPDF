@@ -17,6 +17,8 @@ jobs:
     name: Build Windows desktop app
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.GOOGLE_DESKTOP_CLIENT_ID }}
 
     steps:
       - name: Checkout
@@ -29,6 +31,13 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Require desktop OAuth client
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:GOOGLE_DESKTOP_CLIENT_ID)) {
+            throw "Set the repository Actions variable GOOGLE_DESKTOP_CLIENT_ID to the Desktop OAuth client ID."
+          }
+
       - name: Build desktop application
         run: .\gradlew.bat --configure-on-demand :desktop:fatJar
 
@@ -39,6 +48,7 @@ jobs:
           Copy-Item desktop/build/libs/TwoPartyPDF-desktop.jar desktop/build/jpackage-input/
           jpackage `
             --type app-image `
+            --add-modules jdk.httpserver `
             --name TwoPartyPDF `
             --input desktop/build/jpackage-input `
             --main-jar TwoPartyPDF-desktop.jar `

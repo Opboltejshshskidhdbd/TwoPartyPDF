@@ -1,12 +1,12 @@
 # TwoPartyPDF
 
 A focused Android PDF reader for study material — organise PDFs into folders, keep your place in every
-document, read over a custom background (wallpaper image or video), and back up your library to
-Google Drive. A Windows desktop reader is also built by CI.
+document, read over a custom background (wallpaper image or video), and sync your library through
+Google Drive between Android and Windows.
 
 TwoPartyPDF is a small, ad-free reader: it uses the system document picker and stores its library in a
-local SQLite database. Everything works offline — the network is only touched when you explicitly ask
-for a Google Drive backup.
+local SQLite database. Reading works offline; when Drive sync is enabled, changes sync while the app
+is open and connected to the internet.
 
 ---
 
@@ -21,8 +21,8 @@ for a Google Drive backup.
 - **Thumbnails** — first-page previews are rendered off the main thread and cached.
 - **Day & night** — a light/dark palette that follows the system theme.
 - **Single-page reading** — turn pages horizontally, use the page controls, and keep your place automatically.
-- **Google Drive backup** — sign in with Google and save your PDFs, folder structure, and reading progress
-  to Drive, then restore them on another device.
+- **Google Drive sync** — keep PDFs, folders, and the last-read page aligned between Android and Windows.
+  Offline edits are queued locally and synced when the app is open and internet returns.
 - **No storage permissions** — documents are opened through the Storage Access Framework, so the app only
   sees the files you explicitly pick.
 
@@ -44,8 +44,9 @@ For Windows, extract the `TwoPartyPDF-v1.0.0-Windows-x64.zip` asset and launch `
 The CI workflow also builds a Windows x64 desktop reader. Download the `TwoPartyPDF-Windows-x64`
 artifact from a successful Actions run, extract it, and launch `TwoPartyPDF.exe`. Use **Open PDF**
 (or `Ctrl+O`) to choose a document; pages can be turned with the on-screen controls or left/right
-arrow keys. The desktop build currently opens local Windows files; Google Drive sync is available in
-the Android app.
+arrow keys. The desktop app can sync with the same Google Drive library as Android. Use **Sync with Drive** to sign
+in, and **Synced PDFs** to open PDFs available from your phone. PDFs opened from the PC are added to the
+shared library too.
 
 ---
 
@@ -85,9 +86,12 @@ app/src/main/java/com/twoparty/pdfreader/
 ├── DBHelper.java           # SQLite library + reading-progress store
 ├── BackgroundUtils.java    # reader wallpaper handling (image / video / theme presets)
 ├── ThumbnailUtils.java     # async first-page thumbnails with an LRU cache
-└── DriveSyncHelper.java    # Google Sign-In + Drive backup/restore of the library
+└── DriveSyncHelper.java    # Google Sign-In + Drive backup/restore and sync
 desktop/src/main/kotlin/com/twoparty/pdfreader/desktop/
-└── DesktopApp.kt           # Windows desktop PDF reader
+├── DesktopApp.kt           # Windows desktop PDF reader
+└── DesktopDriveSync.kt     # Desktop OAuth + Google Drive synchronization
+sync-core/src/main/kotlin/com/twoparty/pdfreader/sync/
+└── SyncManifest.kt         # Shared manifest format and conflict resolution
 ```
 
 UI resources live in `app/src/main/res` (Material 3 layouts, a `values-night` palette, and vector icons).
@@ -103,49 +107,48 @@ Design tokens and component rules are documented in [DESIGN.md](DESIGN.md).
 | UI | Android: AndroidX + Material Components 3; desktop: Swing |
 | PDF rendering | Android: Pdfium-based Android PDF Viewer; desktop: Apache PDFBox |
 | Storage | Android: SQLite + Storage Access Framework; desktop: open files directly from Windows |
-| Cloud backup | Google Sign-In + `Identity.getAuthorizationClient` + Drive REST API (`drive.file` scope) |
+| Cloud sync | Android Google Sign-In / Windows Desktop OAuth + Drive REST API (`drive.file` scope) |
 | Build | Gradle 8.11.1; Android Gradle Plugin 8.9.2; Windows desktop packaged with `jpackage` |
 
 ---
 
-## Google Drive backup
+## Google Drive sync
 
-The cloud button in the app header opens the **Cloud backup** sheet. From there you can back up the
-library to Drive or restore it.
+The Android cloud button and the Windows **Sync with Drive** button sync through the same Google account.
+The apps reconcile changes while open, and retry after internet returns. Each device keeps a local copy
+of PDFs and reading progress so reading still works offline.
 
 What is stored in Google Drive:
 
-- one `twopartypdf_library_backup.json` index with the folder tree and IDs of uploaded PDFs
+- a per-device `twopartypdf_sync_<device-id>.json` manifest with stable item IDs, folder links, and
+  conflict timestamps
 - a separate Drive file for every PDF
 - the reading progress (last page and timestamp of each document)
 
-A backup uploads the original PDF contents and uses Google Drive storage. Restore downloads those
-PDFs into the app's private storage and recreates the library, so documents remain available after a
-reinstall or on a new device. Restoring replaces the current library and its local changes.
-Backups created by older app versions contain only the library index; PDFs from those backups can
-only be restored if their original files are still accessible on the device.
+New items receive stable IDs so additions on both devices can merge. The most recently changed item or
+reading position wins; deletion markers are retained so deleted items do not reappear from stale devices.
+The older `twopartypdf_library_backup.json` file is read during migration.
 
-### One-time setup for a self-built APK
+### One-time Google Cloud setup
 
-Sign-in needs an OAuth 2.0 client id registered for this app:
+Use one Google Cloud project for both OAuth clients:
 
-1. In the [Google Cloud console](https://console.cloud.google.com/), create (or pick) a project and
-   enable the **Google Drive API**.
-2. Configure the OAuth consent screen and add the scope `https://www.googleapis.com/auth/drive.file`.
-3. Create an **Android** OAuth client with package name `com.twoparty.pdfreader` and the **SHA-1** of
-   the keystore that signed the APK you install.
-4. For a locally built debug APK, the SHA-1 comes from your own `~/.android/debug.keystore`
-   (`keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`).
+1. In the [Google Cloud console](https://console.cloud.google.com/), create (or pick) a project.
+2. Enable the **Google Drive API**, configure the consent screen as **External**, and add the
+   `https://www.googleapis.com/auth/drive.file` scope.
+3. Create an **Android** OAuth client for package `com.twoparty.pdfreader`. Its SHA-1 must match the
+   APK's signing certificate. For the currently published `v1.0.0-build11` APK, the fingerprint is
+   `AB:C2:99:7B:62:94:D6:85:3E:6A:97:97:D7:69:A3:3F:83:79:5F:DB`.
+4. Create a separate OAuth client of type **Desktop app**. Add its client ID as the repository
+   Actions variable `GOOGLE_DESKTOP_CLIENT_ID` so Windows releases include the correct public client ID.
+   The desktop app uses PKCE and a local browser callback; do not commit a client secret.
+5. While the consent screen is in **Testing**, add each account that will test sync as a test user.
+   Public distribution requires publishing the consent screen and completing any Google verification
+   required for the Drive scope.
 
-The installed APK's signing certificate must match the registered SHA-1. The generic CI debug APK is
-signed by the runner, so Google sign-in requires a stable signing key configured for distribution;
-otherwise build locally with the same key registered in Google Cloud. Without a matching Android
-OAuth client, sign-in fails while offline reading remains available.
-
-If sign-in reports **Google status 10 (DEVELOPER_ERROR)**, verify the OAuth client's package name and
-SHA-1 against the APK you installed. `apksigner verify --print-certs <apk>` prints that APK's
-certificate fingerprint. If the consent screen is in testing mode, also add the signing-in Google
-account as a test user. Status 12501 indicates an actual sign-in cancellation.
+The Android release workflow currently publishes a debug-signed APK. The SHA-1 above is specific to
+that APK; future APKs must use the same signing key or their signing fingerprint must be registered too.
+Without matching OAuth clients, offline reading still works but Drive sync does not.
 
 ---
 
@@ -154,7 +157,7 @@ account as a test user. Status 12501 indicates an actual sign-in cancellation.
 - No storage permissions are declared — files are reached only through the system picker.
 - The only declared permission is `INTERNET`, used for the optional Google Drive backup. Everything else
   works fully offline.
-- Reading progress and the library index stay on the device unless you explicitly back them up.
+- Reading progress and the library stay on the device until Drive sync is enabled.
 - The backup uses the narrow `drive.file` scope: it can access the index and PDF files created by this
   app, not the rest of your Drive.
 

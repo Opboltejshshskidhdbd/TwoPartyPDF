@@ -1,13 +1,24 @@
 package com.twoparty.pdfreader;
 
+import android.app.PendingIntent;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -30,7 +41,14 @@ public class PdfViewActivity extends AppCompatActivity {
     private TextView pageChip;
     private ImageButton previousPageButton;
     private ImageButton nextPageButton;
+    private TextView syncStatusView;
     private DBHelper dbHelper;
+    private DriveSyncHelper driveSync;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private ActivityResultLauncher<IntentSenderRequest> consentLauncher;
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncRunnable = this::syncIfOnline;
 
     private Uri pdfUri;
     private int itemId = -1;
@@ -51,6 +69,12 @@ public class PdfViewActivity extends AppCompatActivity {
         }
 
         dbHelper = new DBHelper(this);
+        driveSync = new DriveSyncHelper(this);
+        driveSync.setListener(syncListener);
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        consentLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartIntentSenderForResult(),
+                result -> driveSync.onConsentResult(result.getResultCode(), result.getData()));
         pdfUri = getIntent().getParcelableExtra(EXTRA_PDF_URI);
         itemId = getIntent().getIntExtra(EXTRA_ITEM_ID, -1);
         String name = getIntent().getStringExtra(EXTRA_TITLE);
@@ -58,6 +82,7 @@ public class PdfViewActivity extends AppCompatActivity {
         pdfView = findViewById(R.id.pdfView);
         titleView = findViewById(R.id.txtPdfTitle);
         pageChip = findViewById(R.id.txtPageChip);
+        syncStatusView = findViewById(R.id.txtSyncStatus);
         previousPageButton = findViewById(R.id.btnPreviousPage);
         nextPageButton = findViewById(R.id.btnNextPage);
 
@@ -160,8 +185,126 @@ public class PdfViewActivity extends AppCompatActivity {
     private void saveProgress() {
         if (itemId > 0) {
             dbHelper.updateHistory(itemId, currentPage);
+            scheduleSync();
         }
     }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        syncIfOnline();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (connectivityManager == null || networkCallback != null) {
+            return;
+        }
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(@NonNull Network network) {
+                scheduleSync();
+            }
+
+            @Override
+            public void onCapabilitiesChanged(@NonNull Network network,
+                                              @NonNull NetworkCapabilities capabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    scheduleSync();
+                }
+            }
+        };
+        try {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (RuntimeException error) {
+            networkCallback = null;
+            Toast.makeText(this, "Could not monitor network for sync", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        syncHandler.removeCallbacks(syncRunnable);
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException error) {
+                Toast.makeText(this, "Could not stop network sync monitoring", Toast.LENGTH_SHORT).show();
+            }
+            networkCallback = null;
+        }
+        super.onStop();
+    }
+
+    private void scheduleSync() {
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.postDelayed(syncRunnable, 2000L);
+    }
+
+    private void syncIfOnline() {
+        if (driveSync == null || !driveSync.isSignedIn() || connectivityManager == null) {
+            return;
+        }
+        Network network = connectivityManager.getActiveNetwork();
+        NetworkCapabilities capabilities = network == null
+                ? null : connectivityManager.getNetworkCapabilities(network);
+        if (capabilities != null
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+            driveSync.syncNow();
+        } else {
+            showSyncStatus("Offline — waiting to sync");
+        }
+    }
+
+    private void showSyncStatus(String status) {
+        if (syncStatusView == null) {
+            return;
+        }
+        syncStatusView.setText(status);
+        syncStatusView.setVisibility(android.view.View.VISIBLE);
+        syncHandler.removeCallbacks(hideSyncStatus);
+        syncHandler.postDelayed(hideSyncStatus, 3000L);
+    }
+
+    private final Runnable hideSyncStatus = () -> {
+        if (syncStatusView != null) {
+            syncStatusView.setVisibility(android.view.View.GONE);
+        }
+    };
+
+    private final DriveSyncHelper.OnSyncListener syncListener = new DriveSyncHelper.OnSyncListener() {
+        @Override public void onSignedIn(String accountName) { }
+        @Override public void onSignedOut() { }
+        @Override public void onBackupStarted() { }
+        @Override public void onBackupDone() { }
+        @Override public void onBackupFailed(String error) { }
+        @Override public void onRestoreStarted() { }
+        @Override public void onRestoreDone() { }
+        @Override public void onRestoreFailed(String error) { }
+
+        @Override
+        public void onSyncStarted() {
+            showSyncStatus("Syncing…");
+        }
+
+        @Override
+        public void onSyncDone() {
+            showSyncStatus("Synced");
+        }
+
+        @Override
+        public void onSyncFailed(String error) {
+            showSyncStatus("Offline — changes queued");
+        }
+
+        @Override
+        public void onConsentRequired(PendingIntent consentIntent) {
+            consentLauncher.launch(new IntentSenderRequest.Builder(consentIntent).build());
+        }
+    };
 
     @Override
     protected void onPause() {

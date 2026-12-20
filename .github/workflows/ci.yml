@@ -34,7 +34,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build debug APK and run unit tests
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :sync-core:test --stacktrace
 
       - name: Report APK output
         run: ls -lh app/build/outputs/apk/debug/ || true
@@ -43,6 +43,8 @@ jobs:
     name: Build Windows desktop app
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      GOOGLE_DESKTOP_CLIENT_ID: ${{ vars.GOOGLE_DESKTOP_CLIENT_ID }}
 
     steps:
       - name: Checkout
@@ -65,6 +67,7 @@ jobs:
           Copy-Item desktop/build/libs/TwoPartyPDF-desktop.jar desktop/build/jpackage-input/
           jpackage `
             --type app-image `
+            --add-modules jdk.httpserver `
             --name TwoPartyPDF `
             --input desktop/build/jpackage-input `
             --main-jar TwoPartyPDF-desktop.jar `

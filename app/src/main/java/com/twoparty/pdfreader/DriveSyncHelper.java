@@ -24,6 +24,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.gms.auth.api.signin.GoogleSignInClient;
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.common.api.Scope;
+import com.twoparty.pdfreader.sync.SyncManifest;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -44,6 +45,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Google Sign-In and Google Drive backup/restore for the TwoPartyPDF library.
@@ -69,13 +72,29 @@ public class DriveSyncHelper {
     private static final int ACTION_NONE = 0;
     private static final int ACTION_BACKUP = 1;
     private static final int ACTION_RESTORE = 2;
+    private static final int ACTION_SYNC = 3;
+    private static final String SYNC_FILE_PREFIX = "twopartypdf_sync_";
+    private static final String LEGACY_SYNC_FILE = "twopartypdf_library_backup.json";
 
     private final Context context;
     private final GoogleSignInClient signInClient;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicBoolean syncRunning = new AtomicBoolean(false);
+    private final AtomicBoolean syncRequested = new AtomicBoolean(false);
+    private final AtomicBoolean syncAgain = new AtomicBoolean(false);
 
     private OnSyncListener listener;
     private int pendingAction = ACTION_NONE;
+
+    private static final class RemoteSyncFile {
+        final String id;
+        final String name;
+
+        RemoteSyncFile(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+    }
 
     public interface OnSyncListener {
         void onSignedIn(String accountName);
@@ -86,6 +105,9 @@ public class DriveSyncHelper {
         void onRestoreStarted();
         void onRestoreDone();
         void onRestoreFailed(String error);
+        void onSyncStarted();
+        void onSyncDone();
+        void onSyncFailed(String error);
 
         /** Drive needs the user's consent; launch this intent and report the result back. */
         void onConsentRequired(PendingIntent consentIntent);
@@ -95,7 +117,6 @@ public class DriveSyncHelper {
         this.context = activity.getApplicationContext();
         GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                 .requestEmail()
-                .requestScopes(new Scope(SCOPE_DRIVE_FILE))
                 .build();
         this.signInClient = GoogleSignIn.getClient(activity, gso);
     }
@@ -127,6 +148,8 @@ public class DriveSyncHelper {
 
     public void signOut() {
         pendingAction = ACTION_NONE;
+        syncRequested.set(false);
+        syncAgain.set(false);
         signInClient.signOut().addOnCompleteListener(task -> {
             if (listener != null) {
                 mainHandler.post(listener::onSignedOut);
@@ -154,6 +177,18 @@ public class DriveSyncHelper {
         requestDriveAccess();
     }
 
+    public void syncNow() {
+        if (!requireSignIn(ACTION_SYNC)) {
+            return;
+        }
+        if (!syncRequested.compareAndSet(false, true)) {
+            syncAgain.set(true);
+            return;
+        }
+        pendingAction = ACTION_SYNC;
+        requestDriveAccess();
+    }
+
     private boolean requireSignIn(int action) {
         if (isSignedIn()) {
             return true;
@@ -163,6 +198,8 @@ public class DriveSyncHelper {
             mainHandler.post(() -> {
                 if (action == ACTION_BACKUP) {
                     listener.onBackupFailed(message);
+                } else if (action == ACTION_SYNC) {
+                    listener.onSyncFailed(message);
                 } else {
                     listener.onRestoreFailed(message);
                 }
@@ -179,6 +216,7 @@ public class DriveSyncHelper {
         GoogleSignInAccount acct = GoogleSignIn.getLastSignedInAccount(context);
         if (acct == null) {
             pendingAction = ACTION_NONE;
+            syncRequested.set(false);
             return;
         }
         AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
@@ -249,6 +287,10 @@ public class DriveSyncHelper {
             if (listener != null) {
                 mainHandler.post(listener::onRestoreStarted);
             }
+        } else if (action == ACTION_SYNC) {
+            if (listener != null) {
+                mainHandler.post(listener::onSyncStarted);
+            }
         } else {
             return;
         }
@@ -256,8 +298,10 @@ public class DriveSyncHelper {
             try {
                 if (action == ACTION_BACKUP) {
                     runBackup(accessToken);
-                } else {
+                } else if (action == ACTION_RESTORE) {
                     runRestore(accessToken);
+                } else {
+                    runSync(accessToken);
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Drive operation failed", e);
@@ -308,6 +352,559 @@ public class DriveSyncHelper {
                 listener.onRestoreDone();
             }
         });
+    }
+
+    private void runSync(String accessToken) throws Exception {
+        if (!syncRunning.compareAndSet(false, true)) {
+            syncRequested.set(false);
+            syncAgain.set(true);
+            return;
+        }
+        try {
+            String deviceId = getDeviceId();
+            List<RemoteSyncFile> remoteFiles = listSyncFiles(accessToken);
+            List<String> remoteManifests = new java.util.ArrayList<>();
+            for (RemoteSyncFile file : remoteFiles) {
+                remoteManifests.add(downloadDriveFile(accessToken, file.id));
+            }
+
+            String legacyId = findBackupFileId(accessToken);
+            if (legacyId != null) {
+                String legacyJson = downloadDriveFile(accessToken, legacyId);
+                adoptLegacySyncIds(legacyJson);
+                remoteManifests.add(convertLegacyBackup(legacyJson));
+            }
+
+            String remoteMerged = SyncManifest.mergeJson(remoteManifests, deviceId);
+            String localManifest = exportLocalSyncManifest(remoteMerged, deviceId);
+            List<String> allManifests = new java.util.ArrayList<>(remoteManifests);
+            allManifests.add(localManifest);
+            String mergedJson = SyncManifest.mergeJson(allManifests, deviceId);
+            mergedJson = uploadMissingSyncPdfs(accessToken, mergedJson);
+
+            applyMergedSyncManifest(accessToken, mergedJson);
+            String fileName = SYNC_FILE_PREFIX + deviceId + ".json";
+            RemoteSyncFile ownFile = null;
+            for (RemoteSyncFile file : remoteFiles) {
+                if (file.name.equals(fileName)) {
+                    ownFile = file;
+                    break;
+                }
+            }
+            if (ownFile == null) {
+                createNamedDriveFile(accessToken, fileName, mergedJson);
+            } else {
+                updateDriveFile(accessToken, ownFile.id, mergedJson);
+            }
+            mainHandler.post(() -> {
+                if (listener != null) {
+                    listener.onSyncDone();
+                }
+            });
+        } finally {
+            syncRunning.set(false);
+            syncRequested.set(false);
+            if (syncAgain.getAndSet(false)) {
+                mainHandler.postDelayed(this::syncNow, 1000L);
+            }
+        }
+    }
+
+    private String getDeviceId() {
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences("drive_sync_state", Context.MODE_PRIVATE);
+        String deviceId = prefs.getString("device_id", null);
+        if (deviceId == null || deviceId.trim().isEmpty()) {
+            deviceId = UUID.randomUUID().toString();
+            prefs.edit().putString("device_id", deviceId).apply();
+        }
+        return deviceId;
+    }
+
+    private List<RemoteSyncFile> listSyncFiles(String accessToken) throws Exception {
+        String query = "name contains '" + SYNC_FILE_PREFIX + "' and trashed = false";
+        URL url = new URL(DRIVE_API_BASE + "/files?q=" + URLEncoder.encode(query, "UTF-8")
+                + "&spaces=drive&pageSize=1000&fields="
+                + URLEncoder.encode("files(id,name)", "UTF-8"));
+        HttpURLConnection conn = openGet(url, accessToken);
+        try {
+            JSONObject json = new JSONObject(checkedBody(conn, "Drive sync query"));
+            JSONArray files = json.optJSONArray("files");
+            List<RemoteSyncFile> result = new java.util.ArrayList<>();
+            if (files == null) {
+                return result;
+            }
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject file = files.optJSONObject(i);
+                if (file == null) {
+                    continue;
+                }
+                String name = file.optString("name", "");
+                if (name.startsWith(SYNC_FILE_PREFIX)) {
+                    result.add(new RemoteSyncFile(file.optString("id", ""), name));
+                }
+            }
+            return result;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String convertLegacyBackup(String jsonPayload) throws Exception {
+        JSONObject root = new JSONObject(jsonPayload);
+        JSONArray oldItems = root.optJSONArray("items");
+        if (oldItems == null) {
+            oldItems = root.optJSONArray("library");
+        }
+        if (oldItems == null) {
+            throw new IOException(context.getString(R.string.drive_invalid_backup));
+        }
+        Map<Integer, String> syncIds = new HashMap<>();
+        for (int i = 0; i < oldItems.length(); i++) {
+            JSONObject item = oldItems.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            int itemId = item.optInt("id", 0);
+            String syncId = item.optString("syncId", "");
+            if (syncId.isEmpty()) {
+                String driveFileId = item.optString("driveFileId", "");
+                syncId = driveFileId.isEmpty() ? "legacy-item:" + itemId : "legacy-pdf:" + driveFileId;
+            }
+            syncIds.put(itemId, syncId);
+        }
+
+        JSONArray items = new JSONArray();
+        for (int i = 0; i < oldItems.length(); i++) {
+            JSONObject oldItem = oldItems.optJSONObject(i);
+            if (oldItem == null) {
+                continue;
+            }
+            JSONObject item = new JSONObject();
+            item.put("syncId", syncIds.get(oldItem.optInt("id", 0)));
+            item.put("name", oldItem.optString("name", ""));
+            item.put("isFolder", oldItem.isNull("path"));
+            item.put("parentSyncId", syncIds.get(oldItem.optInt("parentId", 0)));
+            String driveFileId = oldItem.optString("driveFileId", "");
+            item.put("driveFileId", driveFileId.isEmpty() ? JSONObject.NULL : driveFileId);
+            item.put("contentHash", JSONObject.NULL);
+            item.put("updatedAt", oldItem.optLong("updatedAt",
+                    root.optLong("exportedAt", System.currentTimeMillis())));
+            items.put(item);
+        }
+
+        JSONArray progress = new JSONArray();
+        JSONArray oldHistory = root.optJSONArray("history");
+        if (oldHistory != null) {
+            for (int i = 0; i < oldHistory.length(); i++) {
+                JSONObject entry = oldHistory.optJSONObject(i);
+                if (entry == null) {
+                    continue;
+                }
+                String syncId = syncIds.get(entry.optInt("itemId", 0));
+                if (syncId == null) {
+                    continue;
+                }
+                progress.put(new JSONObject()
+                        .put("syncId", syncId)
+                        .put("lastPage", Math.max(1, entry.optInt("lastPage", 1)))
+                        .put("updatedAt", Math.max(1L, entry.optLong("timestamp", 1L))));
+            }
+        }
+        return new JSONObject()
+                .put("version", 1)
+                .put("deviceId", "legacy-backup")
+                .put("items", items)
+                .put("progress", progress)
+                .put("tombstones", new JSONArray())
+                .toString();
+    }
+
+    private void adoptLegacySyncIds(String jsonPayload) throws Exception {
+        JSONObject root = new JSONObject(jsonPayload);
+        JSONArray items = root.optJSONArray("items");
+        if (items == null) {
+            items = root.optJSONArray("library");
+        }
+        if (items == null) {
+            return;
+        }
+        DBHelper helper = new DBHelper(context);
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                int id = item.optInt("id", 0);
+                String syncId = item.optString("syncId", "");
+                if (syncId.isEmpty()) {
+                    String driveFileId = item.optString("driveFileId", "");
+                    syncId = driveFileId.isEmpty() ? "legacy-item:" + id : "legacy-pdf:" + driveFileId;
+                }
+                ContentValues values = new ContentValues();
+                values.put("SYNC_ID", syncId);
+                db.update("items", values, "ID = ?", new String[]{String.valueOf(id)});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            helper.close();
+        }
+    }
+
+    private String exportLocalSyncManifest(String mergedRemoteJson, String deviceId) throws Exception {
+        JSONObject remote = new JSONObject(mergedRemoteJson);
+        JSONArray remoteItems = remote.optJSONArray("items");
+        Map<String, JSONObject> remoteById = new HashMap<>();
+        if (remoteItems != null) {
+            for (int i = 0; i < remoteItems.length(); i++) {
+                JSONObject item = remoteItems.optJSONObject(i);
+                if (item != null) {
+                    remoteById.put(item.optString("syncId", ""), item);
+                }
+            }
+        }
+
+        DBHelper helper = new DBHelper(context);
+        try {
+            SQLiteDatabase db = helper.getReadableDatabase();
+            Map<Integer, String> syncIdsByLocalId = new HashMap<>();
+            try (Cursor cursor = db.query("items", new String[]{"ID", "SYNC_ID"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    syncIdsByLocalId.put(cursor.getInt(0), cursor.getString(1));
+                }
+            }
+
+            JSONArray items = new JSONArray();
+            try (Cursor cursor = db.query("items",
+                    new String[]{"ID", "NAME", "PATH", "PARENT_ID", "SYNC_ID", "UPDATED_AT"},
+                    null, null, null, null, "ID ASC")) {
+                while (cursor.moveToNext()) {
+                    String syncId = cursor.getString(4);
+                    JSONObject prior = remoteById.get(syncId);
+                    String driveFileId = prior == null ? "" : prior.optString("driveFileId", "");
+                    JSONObject item = new JSONObject()
+                            .put("syncId", syncId)
+                            .put("name", cursor.getString(1))
+                            .put("isFolder", cursor.isNull(2))
+                            .put("parentSyncId", syncIdsByLocalId.get(cursor.getInt(3)))
+                            .put("driveFileId", driveFileId.isEmpty() ? JSONObject.NULL : driveFileId)
+                            .put("contentHash", prior == null || prior.isNull("contentHash")
+                                    ? JSONObject.NULL : prior.optString("contentHash"))
+                            .put("updatedAt", cursor.getLong(5));
+                    items.put(item);
+                }
+            }
+
+            JSONArray progress = new JSONArray();
+            try (Cursor cursor = db.query("history", new String[]{"ITEM_ID", "LAST_PAGE", "TIMESTAMP"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    String syncId = syncIdsByLocalId.get(cursor.getInt(0));
+                    if (syncId != null) {
+                        progress.put(new JSONObject()
+                                .put("syncId", syncId)
+                                .put("lastPage", Math.max(1, cursor.getInt(1)))
+                                .put("updatedAt", Math.max(1L, cursor.getLong(2))));
+                    }
+                }
+            }
+
+            JSONArray tombstones = new JSONArray();
+            try (Cursor cursor = db.query("sync_tombstones", new String[]{"SYNC_ID", "DELETED_AT"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    tombstones.put(new JSONObject()
+                            .put("syncId", cursor.getString(0))
+                            .put("deletedAt", cursor.getLong(1)));
+                }
+            }
+            return new JSONObject()
+                    .put("version", 1)
+                    .put("deviceId", deviceId)
+                    .put("items", items)
+                    .put("progress", progress)
+                    .put("tombstones", tombstones)
+                    .toString();
+        } finally {
+            helper.close();
+        }
+    }
+
+    private String uploadMissingSyncPdfs(String accessToken, String manifestJson) throws Exception {
+        JSONObject root = new JSONObject(manifestJson);
+        JSONArray items = root.optJSONArray("items");
+        if (items == null) {
+            throw new IOException(context.getString(R.string.drive_invalid_backup));
+        }
+        DBHelper helper = new DBHelper(context);
+        try {
+            SQLiteDatabase db = helper.getReadableDatabase();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null || item.optBoolean("isFolder", false)
+                        || !item.isNull("driveFileId")) {
+                    continue;
+                }
+                String syncId = item.optString("syncId", "");
+                int localId = 0;
+                String path = null;
+                try (Cursor cursor = db.query("items", new String[]{"ID", "PATH"},
+                        "SYNC_ID = ?", new String[]{syncId}, null, null, null)) {
+                    if (cursor.moveToFirst()) {
+                        localId = cursor.getInt(0);
+                        path = cursor.isNull(1) ? null : cursor.getString(1);
+                    }
+                }
+                if (localId <= 0 || path == null) {
+                    throw new IOException("A synced PDF has no Drive copy and is not available locally: "
+                            + item.optString("name", "PDF"));
+                }
+                String driveId = uploadPdfFile(accessToken, localId,
+                        item.optString("name", "PDF"), path, null);
+                item.put("driveFileId", driveId);
+            }
+        } finally {
+            helper.close();
+        }
+        return root.toString();
+    }
+
+    private void applyMergedSyncManifest(String accessToken, String manifestJson) throws Exception {
+        JSONObject root = new JSONObject(manifestJson);
+        JSONArray items = root.optJSONArray("items");
+        JSONArray progress = root.optJSONArray("progress");
+        JSONArray tombstones = root.optJSONArray("tombstones");
+        if (items == null || progress == null || tombstones == null) {
+            throw new IOException(context.getString(R.string.drive_invalid_backup));
+        }
+
+        Map<String, String> localPaths = new HashMap<>();
+        DBHelper helper = new DBHelper(context);
+        try {
+            SQLiteDatabase db = helper.getReadableDatabase();
+            try (Cursor cursor = db.query("items", new String[]{"SYNC_ID", "PATH"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    localPaths.put(cursor.getString(0), cursor.isNull(1) ? null : cursor.getString(1));
+                }
+            }
+        } finally {
+            helper.close();
+        }
+
+        File syncDirectory = new File(context.getFilesDir(), "drive-sync");
+        if (!syncDirectory.exists() && !syncDirectory.mkdirs()) {
+            throw new IOException("Could not prepare local PDF storage for sync");
+        }
+        Map<String, String> resolvedPaths = new HashMap<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null || item.optBoolean("isFolder", false)) {
+                continue;
+            }
+            String syncId = item.optString("syncId", "");
+            String existingPath = localPaths.get(syncId);
+            boolean available = existingPath != null
+                    && ThumbnailUtils.canOpen(context, Uri.parse(existingPath));
+            if (available) {
+                resolvedPaths.put(syncId, existingPath);
+                continue;
+            }
+            String driveFileId = item.optString("driveFileId", "");
+            if (driveFileId.isEmpty()) {
+                throw new IOException("A PDF is missing from Google Drive: "
+                        + item.optString("name", "PDF"));
+            }
+            File destination = new File(syncDirectory, UUID.nameUUIDFromBytes(
+                    syncId.getBytes(StandardCharsets.UTF_8)) + ".pdf");
+            downloadDrivePdf(accessToken, driveFileId, destination);
+            resolvedPaths.put(syncId, Uri.fromFile(destination).toString());
+        }
+
+        DBHelper writableHelper = new DBHelper(context);
+        SQLiteDatabase db = writableHelper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            Map<String, Integer> localIds = new HashMap<>();
+            Map<String, Long> localItemUpdatedAt = new HashMap<>();
+            Map<String, Long> itemUpdatedAt = new HashMap<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null) {
+                    itemUpdatedAt.put(item.optString("syncId", ""), item.optLong("updatedAt", 0L));
+                }
+            }
+            try (Cursor cursor = db.query("items", new String[]{"ID", "SYNC_ID", "UPDATED_AT"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    localIds.put(cursor.getString(1), cursor.getInt(0));
+                    localItemUpdatedAt.put(cursor.getString(1), cursor.getLong(2));
+                }
+            }
+            Map<String, Long> localDeletedAt = new HashMap<>();
+            try (Cursor cursor = db.query("sync_tombstones", new String[]{"SYNC_ID", "DELETED_AT"},
+                    null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    localDeletedAt.put(cursor.getString(0), cursor.getLong(1));
+                }
+            }
+
+            for (int i = 0; i < tombstones.length(); i++) {
+                JSONObject tombstone = tombstones.optJSONObject(i);
+                if (tombstone == null) {
+                    continue;
+                }
+                String syncId = tombstone.optString("syncId", "");
+                long deletedAt = tombstone.optLong("deletedAt", 0L);
+                long effectiveDeletedAt = Math.max(deletedAt, localDeletedAt.getOrDefault(syncId, 0L));
+                if (itemUpdatedAt.getOrDefault(syncId, 0L) > effectiveDeletedAt
+                        || localItemUpdatedAt.getOrDefault(syncId, 0L) > effectiveDeletedAt) {
+                    continue;
+                }
+                ContentValues values = new ContentValues();
+                values.put("SYNC_ID", syncId);
+                values.put("DELETED_AT", effectiveDeletedAt);
+                db.insertWithOnConflict("sync_tombstones", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                Integer localId = localIds.get(syncId);
+                if (localId != null) {
+                    db.delete("history", "ITEM_ID = ?", new String[]{String.valueOf(localId)});
+                    db.delete("items", "ID = ?", new String[]{String.valueOf(localId)});
+                    localIds.remove(syncId);
+                }
+            }
+
+            Map<String, String> parentIds = new HashMap<>();
+            java.util.Set<String> preserveLocalItems = new java.util.HashSet<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                String syncId = item.optString("syncId", "");
+                if (syncId.isEmpty()) {
+                    throw new IOException(context.getString(R.string.drive_invalid_backup));
+                }
+                long updatedAt = Math.max(1L, item.optLong("updatedAt", 1L));
+                if (localDeletedAt.getOrDefault(syncId, 0L) >= updatedAt) {
+                    continue;
+                }
+                ContentValues values = new ContentValues();
+                values.put("NAME", item.optString("name", ""));
+                if (item.optBoolean("isFolder", false)) {
+                    values.putNull("PATH");
+                } else {
+                    String path = resolvedPaths.get(syncId);
+                    if (path == null) {
+                        throw new IOException("Could not locate synced PDF: " + item.optString("name", "PDF"));
+                    }
+                    values.put("PATH", path);
+                }
+                values.put("SYNC_ID", syncId);
+                values.put("UPDATED_AT", Math.max(1L, item.optLong("updatedAt", 1L)));
+                values.put("PARENT_ID", 0);
+                Integer localId = localIds.get(syncId);
+                if (localId == null) {
+                    long inserted = db.insertOrThrow("items", null, values);
+                    localId = (int) inserted;
+                    localIds.put(syncId, localId);
+                } else if (localItemUpdatedAt.getOrDefault(syncId, 0L) > updatedAt) {
+                    preserveLocalItems.add(syncId);
+                } else {
+                    db.update("items", values, "ID = ?", new String[]{String.valueOf(localId)});
+                }
+                parentIds.put(syncId, item.optString("parentSyncId", ""));
+            }
+
+            for (Map.Entry<String, String> parent : parentIds.entrySet()) {
+                if (preserveLocalItems.contains(parent.getKey())) {
+                    continue;
+                }
+                Integer childId = localIds.get(parent.getKey());
+                Integer parentId = localIds.get(parent.getValue());
+                if (childId != null && parentId != null) {
+                    ContentValues values = new ContentValues();
+                    values.put("PARENT_ID", parentId);
+                    db.update("items", values, "ID = ?", new String[]{String.valueOf(childId)});
+                }
+            }
+
+            Map<String, JSONObject> mergedProgress = new HashMap<>();
+            for (int i = 0; i < progress.length(); i++) {
+                JSONObject entry = progress.optJSONObject(i);
+                if (entry == null) {
+                    continue;
+                }
+                String syncId = entry.optString("syncId", "");
+                mergedProgress.put(syncId, entry);
+            }
+            try (Cursor cursor = db.rawQuery(
+                    "SELECT i.SYNC_ID, h.LAST_PAGE, h.TIMESTAMP FROM history h "
+                            + "JOIN items i ON i.ID = h.ITEM_ID", null)) {
+                while (cursor.moveToNext()) {
+                    String syncId = cursor.getString(0);
+                    JSONObject current = mergedProgress.get(syncId);
+                    if (current == null || cursor.getLong(2) > current.optLong("updatedAt", 0L)) {
+                        mergedProgress.put(syncId, new JSONObject()
+                                .put("syncId", syncId)
+                                .put("lastPage", Math.max(1, cursor.getInt(1)))
+                                .put("updatedAt", cursor.getLong(2)));
+                    }
+                }
+            }
+            db.delete("history", null, null);
+            for (JSONObject entry : mergedProgress.values()) {
+                Integer itemId = localIds.get(entry.optString("syncId", ""));
+                if (itemId == null || !localIds.containsKey(entry.optString("syncId", ""))) {
+                    continue;
+                }
+                ContentValues values = new ContentValues();
+                values.put("ITEM_ID", itemId);
+                values.put("LAST_PAGE", Math.max(1, entry.optInt("lastPage", 1)));
+                values.put("TIMESTAMP", Math.max(1L, entry.optLong("updatedAt", 1L)));
+                db.insertWithOnConflict("history", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+            writableHelper.close();
+        }
+    }
+
+    private void createNamedDriveFile(String accessToken, String name, String jsonPayload) throws Exception {
+        String boundary = "----TwoPartyPdf" + System.currentTimeMillis();
+        String metadata = new JSONObject()
+                .put("name", name)
+                .put("mimeType", "application/json")
+                .toString();
+        byte[] prefix = ("--" + boundary + "\r\n"
+                + "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                + metadata + "\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] payload = jsonPayload.getBytes(StandardCharsets.UTF_8);
+        byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream body = new ByteArrayOutputStream(prefix.length + payload.length + suffix.length);
+        body.write(prefix);
+        body.write(payload);
+        body.write(suffix);
+
+        URL url = new URL(DRIVE_UPLOAD_BASE + "/files?uploadType=multipart");
+        HttpURLConnection conn = openWrite(url, accessToken, "POST",
+                "multipart/related; boundary=" + boundary, body.size());
+        try {
+            try (OutputStream out = conn.getOutputStream()) {
+                body.writeTo(out);
+            }
+            checkedBody(conn, "Drive sync manifest create");
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private String downloadPdfFiles(String accessToken, String jsonPayload, File restoreDirectory)
@@ -396,6 +993,15 @@ public class DriveSyncHelper {
     }
 
     private void fail(int action, String error) {
+        if (action == ACTION_SYNC) {
+            syncRequested.set(false);
+            mainHandler.post(() -> {
+                if (listener != null) {
+                    listener.onSyncFailed(error);
+                }
+            });
+            return;
+        }
         String message = context.getString(
                 action == ACTION_RESTORE ? R.string.drive_restore_failed : R.string.drive_backup_failed, error);
         mainHandler.post(() -> {
@@ -470,7 +1076,7 @@ public class DriveSyncHelper {
 
     private void updateDriveFile(String accessToken, String fileId, String jsonPayload) throws Exception {
         byte[] bytes = jsonPayload.getBytes(StandardCharsets.UTF_8);
-        URL url = new URL(DRIVE_UPLOAD_BASE + "/files/" + fileId + "?uploadType=media");
+        URL url = new URL(DRIVE_UPLOAD_BASE + "/files/" + Uri.encode(fileId) + "?uploadType=media");
         HttpURLConnection conn = openWrite(url, accessToken, "PATCH",
                 "application/json; charset=UTF-8", bytes.length);
         try {
@@ -484,7 +1090,7 @@ public class DriveSyncHelper {
     }
 
     private String downloadDriveFile(String accessToken, String fileId) throws Exception {
-        URL url = new URL(DRIVE_API_BASE + "/files/" + fileId + "?alt=media");
+        URL url = new URL(DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?alt=media");
         HttpURLConnection conn = openGet(url, accessToken);
         try {
             return checkedBody(conn, "Drive download");
@@ -494,7 +1100,7 @@ public class DriveSyncHelper {
     }
 
     private void downloadDrivePdf(String accessToken, String fileId, File destination) throws Exception {
-        URL url = new URL(DRIVE_API_BASE + "/files/" + fileId + "?alt=media");
+        URL url = new URL(DRIVE_API_BASE + "/files/" + Uri.encode(fileId) + "?alt=media");
         HttpURLConnection conn = openGet(url, accessToken);
         try {
             conn.setReadTimeout(120000);
@@ -701,7 +1307,7 @@ public class DriveSyncHelper {
                 .put("appProperties", new JSONObject().put("twoPartyItemId", String.valueOf(itemId)));
         String uploadPath = existingFileId == null
                 ? "/files?uploadType=resumable&fields=id"
-                : "/files/" + existingFileId + "?uploadType=resumable&fields=id";
+                : "/files/" + Uri.encode(existingFileId) + "?uploadType=resumable&fields=id";
         URL initiationUrl = new URL(DRIVE_UPLOAD_BASE + uploadPath);
         HttpURLConnection initiation = (HttpURLConnection) initiationUrl.openConnection();
         String sessionUrl;
@@ -851,6 +1457,7 @@ public class DriveSyncHelper {
         try {
             db.delete("history", null, null);
             db.delete("items", null, null);
+            db.delete("sync_tombstones", null, null);
 
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
@@ -866,7 +1473,15 @@ public class DriveSyncHelper {
                 if (itemId > 0) {
                     values.put("ID", itemId);
                 }
+                String syncId = item.optString("syncId", "");
+                if (syncId.isEmpty()) {
+                    String driveFileId = item.optString("driveFileId", "");
+                    syncId = driveFileId.isEmpty() ? "legacy-item:" + itemId : "legacy-pdf:" + driveFileId;
+                }
                 values.put("NAME", name);
+                values.put("SYNC_ID", syncId);
+                values.put("UPDATED_AT", Math.max(1L,
+                        item.optLong("updatedAt", root.optLong("exportedAt", System.currentTimeMillis()))));
                 if (item.isNull("path")) {
                     values.putNull("PATH");
                 } else {

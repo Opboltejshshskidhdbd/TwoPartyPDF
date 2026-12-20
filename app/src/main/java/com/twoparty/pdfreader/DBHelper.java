@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * SQLite storage for folders, books and reading progress.
@@ -15,7 +16,7 @@ import java.util.List;
 public class DBHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "StudyOrganizer.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     private static final String TABLE_ITEMS = "items";
     private static final String TABLE_HISTORY = "history";
@@ -24,6 +25,8 @@ public class DBHelper extends SQLiteOpenHelper {
     private static final String COL_NAME = "NAME";
     private static final String COL_PATH = "PATH";
     private static final String COL_PARENT_ID = "PARENT_ID";
+    private static final String COL_SYNC_ID = "SYNC_ID";
+    private static final String COL_UPDATED_AT = "UPDATED_AT";
     private static final String COL_ITEM_ID = "ITEM_ID";
     private static final String COL_LAST_PAGE = "LAST_PAGE";
     private static final String COL_TIMESTAMP = "TIMESTAMP";
@@ -38,13 +41,16 @@ public class DBHelper extends SQLiteOpenHelper {
                 + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + COL_NAME + " TEXT NOT NULL, "
                 + COL_PATH + " TEXT, "
-                + COL_PARENT_ID + " INTEGER NOT NULL DEFAULT 0)");
+                + COL_PARENT_ID + " INTEGER NOT NULL DEFAULT 0, "
+                + COL_SYNC_ID + " TEXT NOT NULL UNIQUE, "
+                + COL_UPDATED_AT + " INTEGER NOT NULL)");
         db.execSQL("CREATE TABLE " + TABLE_HISTORY + " ("
                 + COL_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + COL_ITEM_ID + " INTEGER NOT NULL UNIQUE, "
                 + COL_LAST_PAGE + " INTEGER NOT NULL DEFAULT 1, "
                 + COL_TIMESTAMP + " INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_parent ON " + TABLE_ITEMS + " (" + COL_PARENT_ID + ")");
+        createSyncTombstones(db);
     }
 
     @Override
@@ -56,7 +62,31 @@ public class DBHelper extends SQLiteOpenHelper {
                     + COL_LAST_PAGE + " INTEGER NOT NULL DEFAULT 1, "
                     + COL_TIMESTAMP + " INTEGER NOT NULL DEFAULT 0)");
         }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE " + TABLE_ITEMS + " ADD COLUMN " + COL_SYNC_ID + " TEXT");
+            db.execSQL("ALTER TABLE " + TABLE_ITEMS + " ADD COLUMN " + COL_UPDATED_AT
+                    + " INTEGER NOT NULL DEFAULT 0");
+            List<Integer> itemIds = new ArrayList<>();
+            try (Cursor cursor = db.query(TABLE_ITEMS, new String[]{COL_ID}, null, null, null, null, null)) {
+                while (cursor.moveToNext()) {
+                    itemIds.add(cursor.getInt(0));
+                }
+            }
+            for (Integer itemId : itemIds) {
+                ContentValues values = new ContentValues();
+                values.put(COL_SYNC_ID, UUID.randomUUID().toString());
+                values.put(COL_UPDATED_AT, System.currentTimeMillis());
+                db.update(TABLE_ITEMS, values, COL_ID + " = ?", new String[]{String.valueOf(itemId)});
+            }
+        }
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_parent ON " + TABLE_ITEMS + " (" + COL_PARENT_ID + ")");
+        createSyncTombstones(db);
+    }
+
+    private void createSyncTombstones(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_tombstones ("
+                + "SYNC_ID TEXT PRIMARY KEY, "
+                + "DELETED_AT INTEGER NOT NULL)");
     }
 
     public long insertItem(String name, String path, int parentId) {
@@ -64,12 +94,15 @@ public class DBHelper extends SQLiteOpenHelper {
         values.put(COL_NAME, name);
         values.put(COL_PATH, path);
         values.put(COL_PARENT_ID, parentId);
+        values.put(COL_SYNC_ID, UUID.randomUUID().toString());
+        values.put(COL_UPDATED_AT, System.currentTimeMillis());
         return getWritableDatabase().insertOrThrow(TABLE_ITEMS, null, values);
     }
 
     public void updateItemName(int id, String name) {
         ContentValues values = new ContentValues();
         values.put(COL_NAME, name);
+        values.put(COL_UPDATED_AT, System.currentTimeMillis());
         getWritableDatabase().update(TABLE_ITEMS, values, COL_ID + " = ?", new String[]{String.valueOf(id)});
     }
 
@@ -117,6 +150,15 @@ public class DBHelper extends SQLiteOpenHelper {
     }
 
     private void deleteSubtree(SQLiteDatabase db, int id) {
+        try (Cursor cursor = db.query(TABLE_ITEMS, new String[]{COL_SYNC_ID}, COL_ID + " = ?",
+                new String[]{String.valueOf(id)}, null, null, null)) {
+            if (cursor.moveToFirst()) {
+                ContentValues tombstone = new ContentValues();
+                tombstone.put("SYNC_ID", cursor.getString(0));
+                tombstone.put("DELETED_AT", System.currentTimeMillis());
+                db.insertWithOnConflict("sync_tombstones", null, tombstone, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+        }
         List<Integer> childIds = new ArrayList<>();
         try (Cursor cursor = db.query(TABLE_ITEMS, new String[]{COL_ID},
                 COL_PARENT_ID + " = ?", new String[]{String.valueOf(id)}, null, null, null)) {

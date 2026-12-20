@@ -4,10 +4,14 @@ import androidx.appcompat.app.AlertDialog;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ImageButton;
@@ -51,6 +55,7 @@ import java.util.List;
  */
 public class MainActivity extends AppCompatActivity implements StudyAdapter.Listener, RecentAdapter.Listener {
 
+    private static final String TAG = "MainActivity";
     private static final String STATE_FOLDER_ID = "state_folder_id";
     private static final String STATE_FOLDER_NAME = "state_folder_name";
     private static final String STATE_FOLDER_STACK = "state_folder_stack";
@@ -85,6 +90,9 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private TextView cloudStatus;
     private MaterialButton btnCloudSignIn;
     private int pendingCloudAction;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private String cloudSyncStatus;
 
     private static final int CLOUD_NONE = 0;
     private static final int CLOUD_BACKUP = 1;
@@ -195,6 +203,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         driveSync = new DriveSyncHelper(this);
         driveSync.setListener(syncListener);
+        connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
 
         header = findViewById(R.id.txtHeader);
         subtitle = findViewById(R.id.txtSubtitle);
@@ -284,6 +293,49 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         super.onResume();
         refreshLibrary();
         refreshRecent();
+        syncWhenOnline();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (connectivityManager == null || networkCallback != null) {
+            return;
+        }
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(@NonNull Network network) {
+                runOnUiThread(MainActivity.this::syncWhenOnline);
+            }
+
+            @Override
+            public void onCapabilitiesChanged(@NonNull Network network,
+                                              @NonNull NetworkCapabilities capabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    runOnUiThread(MainActivity.this::syncWhenOnline);
+                }
+            }
+        };
+        try {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        } catch (RuntimeException e) {
+            networkCallback = null;
+            Log.w(TAG, "Could not monitor network changes for Drive sync", e);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Could not unregister the Drive sync network callback", e);
+            }
+            networkCallback = null;
+        }
+        super.onStop();
     }
 
     @Override
@@ -300,7 +352,11 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         boolean insideFolder = currentFolderId != 0;
         header.setText(insideFolder ? currentFolderName : getString(R.string.library_title));
-        subtitle.setText(insideFolder ? buildBreadcrumb() : getString(R.string.library_subtitle));
+        String headerSubtitle = insideFolder ? buildBreadcrumb() : getString(R.string.library_subtitle);
+        if (!insideFolder && cloudSyncStatus != null) {
+            headerSubtitle += "\n" + cloudSyncStatus;
+        }
+        subtitle.setText(headerSubtitle);
         libraryTitle.setText(R.string.section_library);
         btnUp.setVisibility(insideFolder ? View.VISIBLE : View.GONE);
         backCallback.setEnabled(insideFolder);
@@ -376,6 +432,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         dbHelper.insertItem(name, uri.toString(), currentFolderId);
         refreshLibrary();
         toast(getString(R.string.toast_pdf_added, name));
+        syncAfterLocalChange();
     }
 
     private String displayName(Uri uri) {
@@ -480,6 +537,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             dialog.dismiss();
             refreshLibrary();
             refreshRecent();
+            syncAfterLocalChange();
         }));
         dialog.show();
     }
@@ -498,6 +556,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                     refreshLibrary();
                     refreshRecent();
                     toast(getString(R.string.toast_deleted));
+                    syncAfterLocalChange();
                 })
                 .show();
     }
@@ -604,16 +663,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         view.findViewById(R.id.rowBackup).setOnClickListener(v -> {
             sheet.dismiss();
-            startCloudAction(CLOUD_BACKUP);
-        });
-        view.findViewById(R.id.rowRestore).setOnClickListener(v -> {
-            sheet.dismiss();
-            new MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.drive_restore)
-                    .setMessage(R.string.drive_restore_warning)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.drive_restore, (dialog, which) -> startCloudAction(CLOUD_RESTORE))
-                    .show();
+            startCloudSync();
         });
         view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
 
@@ -641,6 +691,15 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         }
     }
 
+    private void startCloudSync() {
+        if (!driveSync.isSignedIn()) {
+            pendingCloudAction = CLOUD_NONE;
+            startGoogleSignIn();
+            return;
+        }
+        driveSync.syncNow();
+    }
+
     private void startGoogleSignIn() {
         try {
             signInLauncher.launch(driveSync.getSignInIntent());
@@ -658,6 +717,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             driveSync.backupToDrive();
         } else if (action == CLOUD_RESTORE) {
             driveSync.restoreFromDrive();
+        } else {
+            driveSync.syncNow();
         }
     }
 
@@ -669,7 +730,9 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         @Override
         public void onSignedOut() {
+            cloudSyncStatus = getString(R.string.not_signed_in);
             updateSignInUI(false, null);
+            refreshLibrary();
         }
 
         @Override
@@ -705,6 +768,30 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         }
 
         @Override
+        public void onSyncStarted() {
+            cloudSyncStatus = getString(R.string.drive_syncing);
+            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
+            refreshLibrary();
+        }
+
+        @Override
+        public void onSyncDone() {
+            cloudSyncStatus = getString(R.string.drive_sync_done);
+            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
+            refreshLibrary();
+            refreshRecent();
+        }
+
+        @Override
+        public void onSyncFailed(String error) {
+            cloudSyncStatus = isOnline()
+                    ? getString(R.string.drive_sync_failed, error)
+                    : getString(R.string.drive_sync_offline);
+            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
+            refreshLibrary();
+        }
+
+        @Override
         public void onConsentRequired(PendingIntent consentIntent) {
             try {
                 consentLauncher.launch(new IntentSenderRequest.Builder(consentIntent).build());
@@ -724,13 +811,48 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             btnCloud.setContentDescription(getString(R.string.cd_cloud));
         }
         if (cloudStatus != null) {
-            cloudStatus.setText(signedIn && accountName != null
+            String accountStatus = signedIn && accountName != null
                     ? getString(R.string.signed_in_as, accountName)
-                    : getString(R.string.not_signed_in));
+                    : getString(R.string.not_signed_in);
+            cloudStatus.setText(cloudSyncStatus == null
+                    ? accountStatus : accountStatus + "\n" + cloudSyncStatus);
         }
+
         if (btnCloudSignIn != null) {
             btnCloudSignIn.setText(signedIn ? R.string.sign_out : R.string.sign_in);
         }
+    }
+
+    private boolean isOnline() {
+        if (connectivityManager == null) {
+            return false;
+        }
+        Network network = connectivityManager.getActiveNetwork();
+        NetworkCapabilities capabilities = network == null
+                ? null : connectivityManager.getNetworkCapabilities(network);
+        return capabilities != null
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    private void syncWhenOnline() {
+        if (driveSync == null || !driveSync.isSignedIn()) {
+            return;
+        }
+        if (isOnline()) {
+            driveSync.syncNow();
+        } else {
+            cloudSyncStatus = getString(R.string.drive_sync_offline);
+            updateSignInUI(true, driveSync.getAccountName());
+            refreshLibrary();
+        }
+    }
+
+    private void syncAfterLocalChange() {
+        if (driveSync == null || !driveSync.isSignedIn()) {
+            return;
+        }
+        syncWhenOnline();
     }
 
     @NonNull
