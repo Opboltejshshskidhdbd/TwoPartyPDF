@@ -146,9 +146,12 @@ Use one Google Cloud project for both OAuth clients:
    Public distribution requires publishing the consent screen and completing any Google verification
    required for the Drive scope.
 
-The Android release workflow currently publishes a debug-signed APK. The SHA-1 above is specific to
-that APK; future APKs must use the same signing key or their signing fingerprint must be registered too.
-Without matching OAuth clients, offline reading still works but Drive sync does not.
+The previously published debug APK uses the SHA-1 above. New releases use a persistent signing key and
+therefore need a separate Android OAuth client for this fingerprint:
+`E5:11:98:98:3D:55:AF:C4:2D:5A:0E:A4:F8:C1:CA:70:4C:6A:42:E6`.
+Keep the old Android client for the old APK. The release workflow reads the signing keystore from the
+`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` repository Actions secrets; never commit the
+keystore or its password. Without matching OAuth clients, offline reading still works but Drive sync does not.
 
 ---
 

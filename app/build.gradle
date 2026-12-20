@@ -2,9 +2,36 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+def releaseSigningValues = [
+        keystorePath: System.getenv('ANDROID_KEYSTORE_PATH'),
+        keystorePassword: System.getenv('ANDROID_KEYSTORE_PASSWORD'),
+        keyAlias: System.getenv('ANDROID_KEY_ALIAS'),
+        keyPassword: System.getenv('ANDROID_KEY_PASSWORD')
+]
+def hasAnyReleaseSigningValue = releaseSigningValues.values().any {
+    it != null && !it.toString().trim().isEmpty()
+}
+def hasCompleteReleaseSigning = releaseSigningValues.values().every {
+    it != null && !it.toString().trim().isEmpty()
+}
+if (hasAnyReleaseSigningValue && !hasCompleteReleaseSigning) {
+    throw new GradleException('Android release signing requires all ANDROID_KEYSTORE_* and ANDROID_KEY_* environment values.')
+}
+
 android {
     namespace "com.twoparty.pdfreader"
     compileSdk 35
+
+    signingConfigs {
+        if (hasCompleteReleaseSigning) {
+            release {
+                storeFile file(releaseSigningValues.keystorePath)
+                storePassword releaseSigningValues.keystorePassword
+                keyAlias releaseSigningValues.keyAlias
+                keyPassword releaseSigningValues.keyPassword
+            }
+        }
+    }
 
     defaultConfig {
         applicationId "com.twoparty.pdfreader"
@@ -19,6 +46,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            if (hasCompleteReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
