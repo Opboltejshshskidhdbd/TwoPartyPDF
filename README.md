@@ -2,7 +2,7 @@
 
 A focused Android PDF reader for study material — organise PDFs into folders, keep your place in every
 document, read over a custom background (wallpaper image or video), and back up your library to
-Google Drive.
+Google Drive. A Windows desktop reader is also built by CI.
 
 TwoPartyPDF is a small, ad-free reader: it uses the system document picker and stores its library in a
 local SQLite database. Everything works offline — the network is only touched when you explicitly ask
@@ -20,8 +20,9 @@ for a Google Drive backup.
 - **Search** — filter documents and folders by name as you type.
 - **Thumbnails** — first-page previews are rendered off the main thread and cached.
 - **Day & night** — a light/dark palette that follows the system theme.
-- **Google Drive backup** — sign in with Google and save your folder structure plus reading progress to
-  Drive, then restore it on a new phone after a reinstall.
+- **Single-page reading** — turn pages horizontally, use the page controls, and keep your place automatically.
+- **Google Drive backup** — sign in with Google and save your PDFs, folder structure, and reading progress
+  to Drive, then restore them on another device.
 - **No storage permissions** — documents are opened through the Storage Access Framework, so the app only
   sees the files you explicitly pick.
 
@@ -29,20 +30,29 @@ for a Google Drive backup.
 
 ## Install
 
-Pre-built APKs are published as **GitHub Releases** (not as workflow artifacts):
+Android APKs and Windows desktop bundles are published as **GitHub Releases**:
 
 1. Open the repository's **Releases** page.
-2. Download the latest `TwoPartyPDF-v1.0.0-buildN-debug.apk` asset (built by CI from `main`).
+2. Download `TwoPartyPDF-v1.0.0-debug.apk` or `TwoPartyPDF-v1.0.0-Windows-x64.zip`.
 3. Open the APK on your device and allow "install from unknown sources" if Android asks.
 
 The published APK is debug-signed and installs on **Android 8.0 (API 26)** and newer.
+For Windows, extract the `TwoPartyPDF-v1.0.0-Windows-x64.zip` asset and launch `TwoPartyPDF.exe`.
+
+### Windows desktop
+
+The CI workflow also builds a Windows x64 desktop reader. Download the `TwoPartyPDF-Windows-x64`
+artifact from a successful Actions run, extract it, and launch `TwoPartyPDF.exe`. Use **Open PDF**
+(or `Ctrl+O`) to choose a document; pages can be turned with the on-screen controls or left/right
+arrow keys. The desktop build currently opens local Windows files; Google Drive sync is available in
+the Android app.
 
 ---
 
 ## Build it yourself
 
-Requirements: **JDK 17**, **Android SDK 35** (platform + build-tools), and the Gradle wrapper that ships
-with the repository.
+Requirements: **JDK 17** and the Gradle wrapper that ships with the repository. Android builds also
+require **Android SDK 35** (platform + build-tools); the desktop reader can be built with JDK 17 alone.
 
 ```bash
 git clone https://github.com/Opboltejshshskidhdbd/TwoPartyPDF.git
@@ -51,14 +61,15 @@ chmod +x gradlew
 
 ./gradlew :app:assembleDebug          # debug APK -> app/build/outputs/apk/debug/
 ./gradlew :app:testDebugUnitTest      # unit tests
+./gradlew --configure-on-demand :desktop:fatJar # runnable desktop JAR
 ```
 
 ### Continuous integration
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | pull request & pushes to `main` | Builds the debug APK and runs the unit tests. |
-| `.github/workflows/release.yml` | pushes to `main` & manual dispatch | Builds the APK and publishes it as a **GitHub Release** with the APK attached. |
+| `.github/workflows/ci.yml` | pull request & pushes to `main` | Builds/tests the Android APK and packages the Windows desktop app as an artifact. |
+| `.github/workflows/release.yml` | pushes to `main` & manual dispatch | Builds and publishes Android APK and Windows desktop bundles as a **GitHub Release**. |
 
 ---
 
@@ -75,6 +86,8 @@ app/src/main/java/com/twoparty/pdfreader/
 ├── BackgroundUtils.java    # reader wallpaper handling (image / video / theme presets)
 ├── ThumbnailUtils.java     # async first-page thumbnails with an LRU cache
 └── DriveSyncHelper.java    # Google Sign-In + Drive backup/restore of the library
+desktop/src/main/kotlin/com/twoparty/pdfreader/desktop/
+└── DesktopApp.kt           # Windows desktop PDF reader
 ```
 
 UI resources live in `app/src/main/res` (Material 3 layouts, a `values-night` palette, and vector icons).
@@ -86,12 +99,12 @@ Design tokens and component rules are documented in [DESIGN.md](DESIGN.md).
 
 | Layer | Choice |
 | --- | --- |
-| Language | Java 17 |
-| UI | AndroidX (AppCompat, ConstraintLayout, RecyclerView, Activity) + Material Components 3 |
-| PDF rendering | `com.github.mhiew:android-pdf-viewer` (Pdfium based, `com.github.barteksc.pdfviewer` package) |
-| Storage | SQLite (`DBHelper`) + Storage Access Framework for file access |
+| Language | Java 17 (Android), Kotlin/JVM 17 (desktop) |
+| UI | Android: AndroidX + Material Components 3; desktop: Swing |
+| PDF rendering | Android: Pdfium-based Android PDF Viewer; desktop: Apache PDFBox |
+| Storage | Android: SQLite + Storage Access Framework; desktop: open files directly from Windows |
 | Cloud backup | Google Sign-In + `Identity.getAuthorizationClient` + Drive REST API (`drive.file` scope) |
-| Build | Gradle 8.11.1, Android Gradle Plugin 8.9.2, `compileSdk` 35, `minSdk` 26, `targetSdk` 35 |
+| Build | Gradle 8.11.1; Android Gradle Plugin 8.9.2; Windows desktop packaged with `jpackage` |
 
 ---
 
@@ -100,14 +113,17 @@ Design tokens and component rules are documented in [DESIGN.md](DESIGN.md).
 The cloud button in the app header opens the **Cloud backup** sheet. From there you can back up the
 library to Drive or restore it.
 
-What is stored in the backup file (`twopartypdf_library_backup.json` in your Drive):
+What is stored in Google Drive:
 
-- the folder tree (folder names, nesting, and the file path of every PDF)
+- one `twopartypdf_library_backup.json` index with the folder tree and IDs of uploaded PDFs
+- a separate Drive file for every PDF
 - the reading progress (last page and timestamp of each document)
 
-The PDF files themselves are **not** uploaded — only the index and progress. A restore replaces the
-library on the current device with the backup, so it is meant for recovering after a reinstall or a
-device change.
+A backup uploads the original PDF contents and uses Google Drive storage. Restore downloads those
+PDFs into the app's private storage and recreates the library, so documents remain available after a
+reinstall or on a new device. Restoring replaces the current library and its local changes.
+Backups created by older app versions contain only the library index; PDFs from those backups can
+only be restored if their original files are still accessible on the device.
 
 ### One-time setup for a self-built APK
 
@@ -121,7 +137,10 @@ Sign-in needs an OAuth 2.0 client id registered for this app:
 4. For a locally built debug APK, the SHA-1 comes from your own `~/.android/debug.keystore`
    (`keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`).
 
-Without a matching client id the sign-in screen reports an error — the rest of the app is unaffected.
+The installed APK's signing certificate must match the registered SHA-1. The generic CI debug APK is
+signed by the runner, so Google sign-in requires a stable signing key configured for distribution;
+otherwise build locally with the same key registered in Google Cloud. Without a matching Android
+OAuth client, sign-in fails while offline reading remains available.
 
 ---
 
@@ -131,7 +150,8 @@ Without a matching client id the sign-in screen reports an error — the rest of
 - The only declared permission is `INTERNET`, used for the optional Google Drive backup. Everything else
   works fully offline.
 - Reading progress and the library index stay on the device unless you explicitly back them up.
-- The backup uses the narrow `drive.file` scope: it can only see the single backup file it created.
+- The backup uses the narrow `drive.file` scope: it can access the index and PDF files created by this
+  app, not the rest of your Drive.
 
 ---
 
@@ -139,7 +159,7 @@ Without a matching client id the sign-in screen reports an error — the rest of
 
 1. Fork the repository and create a branch.
 2. Make your change (keep the design tokens in `DESIGN.md` in sync).
-3. Open a pull request — CI builds the APK and runs the unit tests automatically.
+3. Open a pull request — CI builds/tests the Android app and packages the Windows desktop reader.
 4. Merging to `main` publishes a new GitHub Release with the APK.
 
 ## License

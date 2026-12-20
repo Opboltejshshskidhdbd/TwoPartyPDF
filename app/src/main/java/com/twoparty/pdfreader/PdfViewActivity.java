@@ -28,6 +28,8 @@ public class PdfViewActivity extends AppCompatActivity {
     private PDFView pdfView;
     private TextView titleView;
     private TextView pageChip;
+    private ImageButton previousPageButton;
+    private ImageButton nextPageButton;
     private DBHelper dbHelper;
 
     private Uri pdfUri;
@@ -56,9 +58,13 @@ public class PdfViewActivity extends AppCompatActivity {
         pdfView = findViewById(R.id.pdfView);
         titleView = findViewById(R.id.txtPdfTitle);
         pageChip = findViewById(R.id.txtPageChip);
+        previousPageButton = findViewById(R.id.btnPreviousPage);
+        nextPageButton = findViewById(R.id.btnNextPage);
 
         ImageButton back = findViewById(R.id.btnPdfBack);
         back.setOnClickListener(v -> finish());
+        previousPageButton.setOnClickListener(v -> changePage(-1));
+        nextPageButton.setOnClickListener(v -> changePage(1));
 
         titleView.setText(name == null || name.trim().isEmpty()
                 ? getString(R.string.reader_title_fallback) : name);
@@ -97,8 +103,12 @@ public class PdfViewActivity extends AppCompatActivity {
 
         pdfView.fromUri(pdfUri)
                 .enableSwipe(true)
+                .swipeHorizontal(true)
+                .pageSnap(true)
+                .pageFling(true)
+                .fitEachPage(true)
                 .enableAnnotationRendering(false)
-                .spacing(10)
+                .spacing(16)
                 .defaultPage(Math.max(0, lastPage - 1))
                 .onLoad(numberOfPages -> {
                     pageCount = numberOfPages;
@@ -108,12 +118,14 @@ public class PdfViewActivity extends AppCompatActivity {
                     }
                     currentPage = target + 1;
                     updatePageChip(currentPage, pageCount);
+                    updatePageNavigation();
                     saveProgress();
                 })
                 .onPageChange((page, numberOfPages) -> {
                     pageCount = numberOfPages;
                     currentPage = page + 1;
                     updatePageChip(currentPage, pageCount);
+                    updatePageNavigation();
                     saveProgress();
                 })
                 .onError(error -> {
@@ -129,6 +141,20 @@ public class PdfViewActivity extends AppCompatActivity {
         } else {
             pageChip.setText(getString(R.string.reader_page_indicator, page, page));
         }
+    }
+
+    private void changePage(int offset) {
+        int targetPage = currentPage - 1 + offset;
+        if (targetPage >= 0 && targetPage < pageCount) {
+            pdfView.jumpTo(targetPage, true);
+        }
+    }
+
+    private void updatePageNavigation() {
+        previousPageButton.setEnabled(currentPage > 1);
+        nextPageButton.setEnabled(currentPage < pageCount);
+        previousPageButton.setAlpha(currentPage > 1 ? 1f : 0.45f);
+        nextPageButton.setAlpha(currentPage < pageCount ? 1f : 0.45f);
     }
 
     private void saveProgress() {

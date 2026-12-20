@@ -38,3 +38,47 @@ jobs:
 
       - name: Report APK output
         run: ls -lh app/build/outputs/apk/debug/ || true
+
+  windows-desktop:
+    name: Build Windows desktop app
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Build desktop application
+        run: .\gradlew.bat --configure-on-demand :desktop:fatJar
+
+      - name: Package Windows app image
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/build/jpackage-input | Out-Null
+          Copy-Item desktop/build/libs/TwoPartyPDF-desktop.jar desktop/build/jpackage-input/
+          jpackage `
+            --type app-image `
+            --name TwoPartyPDF `
+            --input desktop/build/jpackage-input `
+            --main-jar TwoPartyPDF-desktop.jar `
+            --main-class com.twoparty.pdfreader.desktop.DesktopAppKt `
+            --app-version 1.0.0 `
+            --dest desktop/build/installer
+          Compress-Archive `
+            -Path desktop/build/installer/TwoPartyPDF `
+            -DestinationPath desktop/build/TwoPartyPDF-Windows-x64.zip `
+            -Force
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: TwoPartyPDF-Windows-x64
+          path: desktop/build/TwoPartyPDF-Windows-x64.zip
+          if-no-files-found: error

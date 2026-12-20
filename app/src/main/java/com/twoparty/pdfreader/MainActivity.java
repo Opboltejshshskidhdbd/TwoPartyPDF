@@ -19,7 +19,7 @@ import android.widget.VideoView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
-import androidx.activity.result.contracts.ActivityResultContracts;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -138,7 +138,13 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                         try {
                             Task<GoogleSignInAccount> signInTask =
                                     GoogleSignIn.getSignedInAccountFromIntent(result.getData());
-                            GoogleSignInAccount acct = signInTask.isSuccessful() ? signInTask.getResult() : null;
+                            if (!signInTask.isSuccessful()) {
+                                Exception signInError = signInTask.getException();
+                                throw signInError != null
+                                        ? signInError
+                                        : new IllegalStateException("Google Sign-In failed without an error");
+                            }
+                            GoogleSignInAccount acct = signInTask.getResult();
                             if (acct != null) {
                                 driveSync.setListener(syncListener);
                                 String accountName = acct.getAccount() != null && acct.getAccount().name != null
@@ -153,7 +159,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                             }
                         } catch (Exception e) {
                             pendingCloudAction = CLOUD_NONE;
-                            toast(getString(R.string.drive_sign_in_failed, String.valueOf(e.getMessage())));
+                            String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                            toast(getString(R.string.drive_sign_in_failed, error));
                         }
                     } else {
                         pendingCloudAction = CLOUD_NONE;

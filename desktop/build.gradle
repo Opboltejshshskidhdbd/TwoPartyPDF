@@ -1,0 +1,32 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    id 'application'
+}
+
+group = 'com.twoparty.pdfreader'
+version = '1.0.0'
+
+kotlin {
+    jvmToolchain(17)
+}
+
+application {
+    mainClass = 'com.twoparty.pdfreader.desktop.DesktopAppKt'
+}
+
+dependencies {
+    implementation libs.pdfbox
+}
+
+tasks.register('fatJar', Jar) {
+    archiveFileName = 'TwoPartyPDF-desktop.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes 'Main-Class': application.mainClass.get()
+    }
+    from sourceSets.main.output
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}
