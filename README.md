@@ -33,17 +33,17 @@ is open and connected to the internet.
 Android APKs and Windows desktop bundles are published as **GitHub Releases**:
 
 1. Open the repository's **Releases** page.
-2. Download `TwoPartyPDF-v1.0.0-debug.apk` or `TwoPartyPDF-v1.0.0-Windows-x64.zip`.
+2. Download `TwoPartyPDF-v1.0.0.apk` or `TwoPartyPDF-v1.0.0-Windows-x64.zip`.
 3. Open the APK on your device and allow "install from unknown sources" if Android asks.
 
-The published APK is debug-signed and installs on **Android 8.0 (API 26)** and newer.
+The published APK is signed with the project's release key and installs on **Android 8.0 (API 26)** and newer.
 For Windows, extract the `TwoPartyPDF-v1.0.0-Windows-x64.zip` asset and launch `TwoPartyPDF.exe`.
 
 ### Windows desktop
 
 The CI workflow also builds a Windows x64 desktop reader. Download the `TwoPartyPDF-Windows-x64`
 artifact from a successful Actions run, extract it, and launch `TwoPartyPDF.exe`. Use **Open PDF**
-(or `Ctrl+O`) to choose a document; pages can be turned with the on-screen controls or left/right
+or `Ctrl+O`) to choose a document; pages can be turned with the on-screen controls or left/right
 arrow keys. The desktop app can sync with the same Google Drive library as Android. Use **Sync with Drive** to sign
 in, and **Synced PDFs** to open PDFs available from your phone. PDFs opened from the PC are added to the
 shared library too.
@@ -137,7 +137,7 @@ Use one Google Cloud project for both OAuth clients:
 2. Enable the **Google Drive API**, configure the consent screen as **External**, and add the
    `https://www.googleapis.com/auth/drive.file` scope.
 3. Create an **Android** OAuth client for package `com.twoparty.pdfreader`. Its SHA-1 must match the
-   APK's signing certificate. For the currently published `v1.0.0-build11` APK, the fingerprint is
+   APK's signing certificate. For the currently published `v1.0.0-build12` APK, the fingerprint is
    `AB:C2:99:7B:62:94:D6:85:3E:6A:97:97:D7:69:A3:3F:83:79:5F:DB`.
 4. Create a separate OAuth client of type **Desktop app**. Add its client ID as the repository
    Actions variable `GOOGLE_DESKTOP_CLIENT_ID` so Windows releases include the correct public client ID.
