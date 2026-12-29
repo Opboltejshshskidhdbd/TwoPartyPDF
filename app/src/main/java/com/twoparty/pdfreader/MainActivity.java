@@ -77,8 +77,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private ImageButton btnUp;
     private MaterialButton btnEmptyAction;
 
-    private final Deque folderStack = new ArrayDeque<>();
-    private final Deque folderNameStack = new ArrayDeque<>();
+    private final Deque<Integer> folderStack = new ArrayDeque<>();
+    private final Deque<String> folderNameStack = new ArrayDeque<>();
     private int currentFolderId = 0;
     private String currentFolderName = "";
 
