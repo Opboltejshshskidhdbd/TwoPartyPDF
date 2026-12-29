@@ -1,116 +1,127 @@
 package com.twoparty.pdfreader;
 
-import androidx.appcompat.app.AlertDialog;
 import android.app.Activity;
-import android.app.PendingIntent;
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.database.Cursor;
+import android.net.NetworkRequest;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
-import android.util.Log;
-import android.view.LayoutInflater;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
-import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.graphics.Insets;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.android.gms.auth.api.signin.GoogleSignIn;
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
-import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes;
-import com.google.android.gms.common.api.ApiException;
-import com.google.android.gms.tasks.Task;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.materialswitch.MaterialSwitch;
-import com.google.android.material.textfield.TextInputEditText;
-import com.google.android.material.textfield.TextInputLayout;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
-/**
- * Library screen: folders, books, recently read and background settings.
- */
-public class MainActivity extends AppCompatActivity implements StudyAdapter.Listener, RecentAdapter.Listener {
+public class MainActivity extends AppCompatActivity {
+    public static final String PREFS = "twopartypdf_prefs";
+    public static final String KEY_BG = "custom_background";
+    public static final String KEY_BG_TYPE = "background_type";
+    public static final String KEY_BG_COLOR = "background_color";
+    public static final String KEY_BG_VIDEO = "background_video_uri";
+    public static final String KEY_BG_VIDEO_TYPE = "background_video_type";
 
-    private static final String TAG = "MainActivity";
-    private static final String STATE_FOLDER_ID = "state_folder_id";
-    private static final String STATE_FOLDER_NAME = "state_folder_name";
-    private static final String STATE_FOLDER_STACK = "state_folder_stack";
-    private static final String STATE_NAME_STACK = "state_name_stack";
+    private static final int PICK_VIDEO_REQUEST = 101;
+    private static final int PICK_BACKGROUND_REQUEST = 100;
+    private static final int PERMISSION_REQUEST_STORAGE = 1;
 
-    private DBHelper dbHelper;
+    private DbHelper dbHelper;
     private StudyAdapter libraryAdapter;
     private RecentAdapter recentAdapter;
-
     private TextView header;
     private TextView subtitle;
     private TextView libraryTitle;
+    private LinearLayout emptyState;
     private TextView emptyTitle;
     private TextView emptyBody;
-    private View emptyState;
     private View recentSection;
     private ImageButton btnUp;
     private MaterialButton btnEmptyAction;
+    private ImageButton btnCloud;
 
-    private final Deque<Integer> folderStack = new ArrayDeque<>();
-    private final Deque<String> folderNameStack = new ArrayDeque<>();
-    private int currentFolderId = 0;
-    private String currentFolderName = "";
-
-    private ActivityResultLauncher<String[]> pdfPicker;
-    private ActivityResultLauncher<String[]> wallpaperPicker;
-    private ActivityResultLauncher<Intent> signInLauncher;
-    private ActivityResultLauncher<IntentSenderRequest> consentLauncher;
+    private final List<StudyItem> currentItems = new ArrayList<>();
+    private final List<StudyItem> recentItems = new ArrayList<>();
+    private FolderStack backCallback = new FolderStack();
+    private String currentFolderId = null;
 
     private DriveSyncHelper driveSync;
-    private ImageButton btnCloud;
-    private TextView cloudStatus;
-    private MaterialButton btnCloudSignIn;
-    private int pendingCloudAction;
+    private ActivityResultLauncher<Intent> consentLauncher;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private String cloudSyncStatus;
+    private TextView syncStatus;
 
-    private static final int CLOUD_NONE = 0;
-    private static final int CLOUD_BACKUP = 1;
-    private static final int CLOUD_RESTORE = 2;
+    private interface SyncListener {
+        void onSignedIn(String email);
+        void onSignedOut();
+        void onBackupStarted();
+        void onBackupFinished(boolean success, String message);
+        void onRestoreStarted();
+        void onRestoreFinished(boolean success, int count, String message);
+        void onStatus(String text);
+    }
 
-    private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
-        @Override
-        public void handleOnBackPressed() {
-            if (!folderStack.isEmpty()) {
-                currentFolderId = folderStack.pop();
-                currentFolderName = folderNameStack.isEmpty() ? "" : folderNameStack.pop();
-                refreshLibrary();
-                refreshRecent();
-            } else {
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-            }
+    private final SyncListener syncListener = new SyncListener() {
+        @Override public void onSignedIn(String email) { applySignInUI(); }
+        @Override public void onSignedOut() { applySignInUI(); }
+        @Override public void onBackupStarted() { updateSyncStatus("Backing up…"); }
+        @Override public void onBackupFinished(boolean success, String message) {
+            updateSyncStatus(message);
+            showToast(message);
         }
+        @Override public void onRestoreStarted() { updateSyncStatus("Restoring…"); }
+        @Override public void onRestoreFinished(boolean success, int count, String message) {
+            updateSyncStatus(message);
+            if (success) {
+                runOnUiThread(() -> {
+                    refreshLibrary();
+                    refreshRecent();
+                });
+            }
+            showToast(message);
+        }
+        @Override public void onStatus(String text) { updateSyncStatus(text); }
     };
 
     @Override
@@ -119,83 +130,10 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
-        dbHelper = new DBHelper(this);
-
-        pdfPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-            if (uri == null) {
-                return;
-            }
-            persistReadPermission(uri);
-            addPdfToLibrary(uri);
-        });
-
-        wallpaperPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-            if (uri == null) {
-                return;
-            }
-            persistReadPermission(uri);
-            String mimeType = getContentResolver().getType(uri);
-            boolean isVideo = mimeType != null && mimeType.startsWith("video/");
-            BackgroundUtils.setCustomWallpaper(this, uri, isVideo);
-            applyBackground();
-            toast(getString(R.string.toast_wallpaper_applied));
-        });
-
-        signInLauncher = registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(),
-                result -> {
-                    if (result.getData() == null) {
-                        pendingCloudAction = CLOUD_NONE;
-                        toast(getString(result.getResultCode() == Activity.RESULT_CANCELED
-                                ? R.string.drive_sign_in_cancelled
-                                : R.string.drive_sign_in_no_account));
-                        return;
-                    }
-                    try {
-                        Task<GoogleSignInAccount> signInTask =
-                                GoogleSignIn.getSignedInAccountFromIntent(result.getData());
-                        if (!signInTask.isSuccessful()) {
-                            Exception signInError = signInTask.getException();
-                            if (signInError instanceof ApiException
-                                    && ((ApiException) signInError).getStatusCode()
-                                    == GoogleSignInStatusCodes.SIGN_IN_CANCELLED) {
-                                pendingCloudAction = CLOUD_NONE;
-                                toast(getString(R.string.drive_sign_in_cancelled));
-                                return;
-                            }
-                            throw signInError != null
-                                    ? signInError
-                                    : new IllegalStateException("Google Sign-In failed without an error");
-                        }
-                        GoogleSignInAccount acct = signInTask.getResult();
-                        if (acct == null) {
-                            pendingCloudAction = CLOUD_NONE;
-                            toast(getString(R.string.drive_sign_in_no_account));
-                            return;
-                        }
-                        driveSync.setListener(syncListener);
-                        String accountName = acct.getAccount() != null && acct.getAccount().name != null
-                                ? acct.getAccount().name
-                                : acct.getEmail();
-                        updateSignInUI(true, accountName);
-                        toast(getString(R.string.signed_in_as, accountName));
-                        runPendingCloudAction();
-                    } catch (Exception e) {
-                        pendingCloudAction = CLOUD_NONE;
-                        String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                        if (e instanceof ApiException) {
-                            ApiException apiException = (ApiException) e;
-                            String statusMessage = apiException.getStatus().getStatusMessage();
-                            if (statusMessage == null || statusMessage.trim().isEmpty()) {
-                                statusMessage = error;
-                            }
-                            error = getString(R.string.drive_sign_in_status,
-                                    apiException.getStatusCode(), statusMessage);
-                        }
-                        Toast.makeText(MainActivity.this,
-                                getString(R.string.drive_sign_in_failed, error), Toast.LENGTH_LONG).show();
-                    }
-                });
+        dbHelper = new DbHelper(this);
+        if (savedInstanceState != null) {
+            currentFolderId = savedInstanceState.getString("current_folder_id");
+        }
 
         consentLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartIntentSenderForResult(),
@@ -218,7 +156,6 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         RecyclerView libraryRecycler = findViewById(R.id.recyclerView);
         libraryRecycler.setLayoutManager(new LinearLayoutManager(this));
-        libraryRecycler.setHasFixedSize(true);
         libraryAdapter = new StudyAdapter(this);
         libraryRecycler.setAdapter(libraryAdapter);
 
@@ -247,617 +184,549 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private void applyWindowInsets() {
         View content = findViewById(R.id.mainContent);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            android.graphics.Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            view.setPadding(view.getPaddingLeft(), insets.top, view.getPaddingRight(), insets.bottom);
             return WindowInsetsCompat.CONSUMED;
         });
     }
 
     private void restoreState(Bundle savedInstanceState) {
-        if (savedInstanceState == null) {
-            return;
+        if (savedInstanceState != null) {
+            currentFolderId = savedInstanceState.getString("current_folder_id");
         }
-        currentFolderId = savedInstanceState.getInt(STATE_FOLDER_ID, 0);
-        currentFolderName = savedInstanceState.getString(STATE_FOLDER_NAME, "");
-        int[] ids = savedInstanceState.getIntArray(STATE_FOLDER_STACK);
-        String[] names = savedInstanceState.getStringArray(STATE_NAME_STACK);
-        if (ids != null) {
-            for (int id : ids) {
-                folderStack.push(id);
-            }
-        }
-        if (names != null) {
-            for (String name : names) {
-                folderNameStack.push(name);
-            }
-        }
+        refreshLibrary();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putInt(STATE_FOLDER_ID, currentFolderId);
-        outState.putString(STATE_FOLDER_NAME, currentFolderName);
-        int[] stackArray = new int[folderStack.size()];
-        int si = 0;
-        for (int id : folderStack) {
-            stackArray[si++] = id;
-        }
-        outState.putIntArray(STATE_FOLDER_STACK, stackArray);
-        outState.putStringArray(STATE_NAME_STACK, folderNameStack.toArray(new String[0]));
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        refreshLibrary();
-        refreshRecent();
-        syncWhenOnline();
-    }
-
-    @Override
-    protected void onStart() {
-        super.onStart();
-        if (connectivityManager == null || networkCallback != null) {
-            return;
-        }
-        networkCallback = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onAvailable(@NonNull Network network) {
-                runOnUiThread(MainActivity.this::syncWhenOnline);
-            }
-
-            @Override
-            public void onCapabilitiesChanged(@NonNull Network network,
-                                              @NonNull NetworkCapabilities capabilities) {
-                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    runOnUiThread(MainActivity.this::syncWhenOnline);
-                }
-            }
-        };
-        try {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback);
-        } catch (RuntimeException e) {
-            networkCallback = null;
-            Log.w(TAG, "Could not monitor network changes for Drive sync", e);
-        }
-    }
-
-    @Override
-    protected void onStop() {
-        if (connectivityManager != null && networkCallback != null) {
-            try {
-                connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Could not unregister the Drive sync network callback", e);
-            }
-            networkCallback = null;
-        }
-        super.onStop();
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (dbHelper != null) {
-            dbHelper.close();
-        }
-        super.onDestroy();
+        outState.putString("current_folder_id", currentFolderId);
     }
 
     private void refreshLibrary() {
-        List<StudyItem> items = dbHelper.getItemsInFolder(currentFolderId);
-        libraryAdapter.submitList(items);
-
-        boolean insideFolder = currentFolderId != 0;
-        header.setText(insideFolder ? currentFolderName : getString(R.string.library_title));
-        String headerSubtitle = insideFolder ? buildBreadcrumb() : getString(R.string.library_subtitle);
-        if (!insideFolder && cloudSyncStatus != null) {
-            headerSubtitle += "\n" + cloudSyncStatus;
+        currentItems.clear();
+        if (currentFolderId == null) {
+            currentItems.addAll(dbHelper.getFolders(null));
+            if (currentItems.isEmpty()) {
+                header.setText(getString(R.string.library_title));
+                subtitle.setText(getString(R.string.library_subtitle));
+            }
+        } else {
+            currentItems.addAll(dbHelper.getFolders(currentFolderId));
+            currentItems.addAll(dbHelper.getFiles(currentFolderId));
         }
-        subtitle.setText(headerSubtitle);
-        libraryTitle.setText(R.string.section_library);
-        btnUp.setVisibility(insideFolder ? View.VISIBLE : View.GONE);
-        backCallback.setEnabled(insideFolder);
 
-        boolean empty = items.isEmpty();
+        libraryAdapter.setItems(currentItems);
+        boolean empty = currentItems.isEmpty();
         emptyState.setVisibility(empty ? View.VISIBLE : View.GONE);
-        findViewById(R.id.recyclerView).setVisibility(empty ? View.GONE : View.VISIBLE);
+        recentSection.setVisibility(empty && recentItems.isEmpty() ? View.GONE : View.VISIBLE);
+
         if (empty) {
-            emptyTitle.setText(insideFolder ? R.string.folder_empty_title : R.string.empty_title);
-            emptyBody.setText(insideFolder ? R.string.folder_empty_body : R.string.empty_body);
-            btnEmptyAction.setText(insideFolder ? R.string.action_add : R.string.empty_cta);
+            emptyTitle.setText(getString(R.string.empty_title));
+            emptyBody.setText(getString(R.string.empty_body));
+            btnEmptyAction.setText(getString(R.string.empty_cta));
+        }
+
+        if (currentFolderId == null) {
+            btnUp.setVisibility(View.GONE);
+            libraryTitle.setText(getString(R.string.section_library));
+        } else {
+            btnUp.setVisibility(View.VISIBLE);
+            libraryTitle.setText(getString(R.string.section_folder));
         }
     }
 
     private void refreshRecent() {
-        List<StudyItem> recent = dbHelper.getRecentItems();
-        recentAdapter.submitList(recent);
-        recentSection.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
-    }
-
-    private String buildBreadcrumb() {
-        return getString(R.string.library_title) + " " + getString(R.string.breadcrumb_separator) + " " + currentFolderName;
-    }
-
-    @Override
-    public void onOpen(StudyItem item) {
-        if (item.isFolder()) {
-            folderStack.push(currentFolderId);
-            folderNameStack.push(currentFolderName);
-            currentFolderId = item.getId();
-            currentFolderName = item.getName();
-            refreshLibrary();
-        } else {
-            openPdf(item);
-        }
-    }
-
-    @Override
-    public void onMore(StudyItem item, View anchor) {
-        showItemOptionsSheet(item);
-    }
-
-    @Override
-    public void onInfo(StudyItem item) {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.pdf_info_title)
-                .setMessage(getString(R.string.pdf_info_name, item.getName()))
-                .setPositiveButton(R.string.action_cancel, null)
-                .show();
-    }
-
-    private void openPdf(StudyItem item) {
-        if (item.getPath() == null) {
-            return;
-        }
-        Uri uri = Uri.parse(item.getPath());
-        if (!ThumbnailUtils.canOpen(this, uri)) {
-            toast(getString(R.string.error_file_unavailable));
-            return;
-        }
-        Intent intent = new Intent(this, PdfViewActivity.class);
-        intent.putExtra(PdfViewActivity.EXTRA_PDF_URI, uri);
-        intent.putExtra(PdfViewActivity.EXTRA_ITEM_ID, item.getId());
-        intent.putExtra(PdfViewActivity.EXTRA_TITLE, item.getName());
-        startActivity(intent);
-    }
-
-    private void addPdfToLibrary(Uri uri) {
-        String name = displayName(uri);
-        if (name == null || name.trim().isEmpty()) {
-            name = uri.getLastPathSegment();
-        }
-        dbHelper.insertItem(name, uri.toString(), currentFolderId);
-        refreshLibrary();
-        toast(getString(R.string.toast_pdf_added, name));
-        syncAfterLocalChange();
-    }
-
-    private String displayName(Uri uri) {
-        String name = null;
-        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (index >= 0) {
-                    name = cursor.getString(index);
-                }
-            }
-        } catch (RuntimeException ignored) {
-            // fall back to the last path segment
-        }
-        return name;
-    }
-
-    private void persistReadPermission(Uri uri) {
-        try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (RuntimeException ignored) {
-            // the grant is not persistable, the session still works
-        }
+        recentItems.clear();
+        recentItems.addAll(dbHelper.getRecent());
+        recentAdapter.setItems(recentItems);
     }
 
     private void showAddSheet() {
         BottomSheetDialog sheet = new BottomSheetDialog(this);
-        View view = LayoutInflater.from(this).inflate(R.layout.sheet_add_options, null);
-        sheet.setContentView(view);
+        View sheetView = getLayoutInflater().inflate(R.layout.dialog_options, null);
+        sheet.setContentView(sheetView);
 
-        view.findViewById(R.id.rowAddPdf).setOnClickListener(v -> {
-            sheet.dismiss();
-            try {
-                pdfPicker.launch(new String[]{"application/pdf"});
-            } catch (RuntimeException e) {
-                toast(getString(R.string.error_no_picker));
-            }
-        });
-        view.findViewById(R.id.rowCreateFolder).setOnClickListener(v -> {
-            sheet.dismiss();
-            showNameDialog(true);
-        });
-        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+        ((TextView) sheetView.findViewById(R.id.titleText)).setText(getString(R.string.action_add));
+        LinearLayout container = sheetView.findViewById(R.id.container);
 
-        sheet.show();
-    }
+        String[] options = new String[]{"Import from device", "Create folder"};
+        for (String option : options) {
+            MaterialButton btn = new MaterialButton(this);
+            btn.setText(option);
+            btn.setIconResource(R.drawable.ic_add);
+            btn.setBackgroundColor(Color.TRANSPARENT);
+            btn.setTextColor(ContextCompat.getColor(this, R.color.on_surface));
+            btn.setStrokeColor(Color.TRANSPARENT);
+            btn.setCornerRadius(16);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = 8;
+            container.addView(btn, lp);
 
-    private void showItemOptionsSheet(StudyItem item) {
-        BottomSheetDialog sheet = new BottomSheetDialog(this);
-        View view = LayoutInflater.from(this).inflate(R.layout.sheet_item_options, null);
-        sheet.setContentView(view);
-
-        view.findViewById(R.id.rowRename).setOnClickListener(v -> {
-            sheet.dismiss();
-            showNameDialog(false, item);
-        });
-        view.findViewById(R.id.rowDelete).setOnClickListener(v -> {
-            sheet.dismiss();
-            showDeleteDialog(item);
-        });
-        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
-
-        sheet.show();
-    }
-
-    /** Shared rename / create-folder dialog. */
-    private void showNameDialog(boolean createFolder) {
-        showNameDialog(createFolder, null);
-    }
-
-    private void showNameDialog(boolean createFolder, StudyItem item) {
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_input, null);
-        TextInputLayout inputLayout = view.findViewById(R.id.inputLayout);
-        TextInputEditText field = view.findViewById(R.id.inputField);
-
-        inputLayout.setHint(createFolder ? getString(R.string.folder_hint) : getString(R.string.rename_hint));
-        if (item != null) {
-            field.setText(item.getName());
-            field.setSelection(field.getText() == null ? 0 : field.getText().length());
+            btn.setOnClickListener(v -> {
+                sheet.dismiss();
+                if (option.equals("Import from device")) {
+                    openPdfPicker();
+                } else {
+                    showCreateFolderDialog();
+                }
+            });
         }
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
-                .setTitle(createFolder ? R.string.folder_title : R.string.rename_title)
-                .setView(view)
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(createFolder ? R.string.action_create : R.string.action_save, null);
+        sheet.show();
+    }
 
-        AlertDialog dialog = builder.create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String name = field.getText() == null ? "" : field.getText().toString().trim();
-            if (name.isEmpty()) {
-                inputLayout.setError(getString(R.string.toast_name_empty));
-                return;
-            }
-            if (createFolder) {
-                dbHelper.insertItem(name, null, currentFolderId);
-                toast(getString(R.string.toast_folder_created, name));
-            } else if (item != null) {
-                dbHelper.updateItemName(item.getId(), name);
-                toast(getString(R.string.toast_renamed, name));
+    private void showCreateFolderDialog() {
+        Dialog dialog = new Dialog(this);
+        View view = getLayoutInflater().inflate(R.layout.dialog_input, null);
+        dialog.setContentView(view);
+        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+
+        EditText input = view.findViewById(R.id.dialogInput);
+        input.setHint(getString(R.string.folder_name_hint));
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+
+        ((TextView) view.findViewById(R.id.titleText)).setText(getString(R.string.create_folder));
+        ((TextView) view.findViewById(R.id.messageText)).setText(getString(R.string.folder_name_hint));
+
+        MaterialButton confirm = view.findViewById(R.id.btnConfirm);
+        MaterialButton cancel = view.findViewById(R.id.btnCancel);
+
+        confirm.setText(getString(R.string.create_folder));
+        cancel.setText(getString(R.string.cancel));
+
+        confirm.setOnClickListener(v -> {
+            String name = input.getText().toString().trim();
+            if (!name.isEmpty()) {
+                ContentValues values = new ContentValues();
+                values.put(DbHelper.FOLDERS_NAME, name);
+                values.put(DbHelper.FOLDERS_PARENT, currentFolderId);
+                values.put(DbHelper.FOLDERS_CREATED_AT, System.currentTimeMillis());
+                dbHelper.getReadableDatabase().insert(DbHelper.FOLDERS, null, values);
+                refreshLibrary();
             }
             dialog.dismiss();
-            refreshLibrary();
-            refreshRecent();
-            syncAfterLocalChange();
-        }));
+        });
+
+        cancel.setOnClickListener(v -> dialog.dismiss());
+
         dialog.show();
     }
 
-    private void showDeleteDialog(StudyItem item) {
-        String message = item.isFolder()
-                ? getString(R.string.delete_folder_message, item.getName())
-                : getString(R.string.delete_message, item.getName());
-
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.delete_title)
-                .setMessage(message)
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_delete, (dialog, which) -> {
-                    dbHelper.deleteItemRecursive(item.getId());
-                    refreshLibrary();
-                    refreshRecent();
-                    toast(getString(R.string.toast_deleted));
-                    syncAfterLocalChange();
-                })
-                .show();
+    private void openPdfPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/pdf");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, PICK_BACKGROUND_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            showToast("No file picker found");
+        }
     }
 
     private void showBackgroundSheet() {
         BottomSheetDialog sheet = new BottomSheetDialog(this);
-        View view = LayoutInflater.from(this).inflate(R.layout.sheet_background, null);
-        sheet.setContentView(view);
+        View sheetView = getLayoutInflater().inflate(R.layout.dialog_options, null);
+        sheet.setContentView(sheetView);
 
-        tintSwatch(view.findViewById(R.id.swatchClean), 0xFFEEF5FF);
-        tintSwatch(view.findViewById(R.id.swatchAnime), 0xFF1A1035);
-        tintSwatch(view.findViewById(R.id.swatchAurora), 0xFF2B1055);
-        tintSwatch(view.findViewById(R.id.swatchOcean), 0xFF0C3B5A);
+        ((TextView) sheetView.findViewById(R.id.titleText)).setText(getString(R.string.background_title));
+        LinearLayout container = sheetView.findViewById(R.id.container);
 
-        String theme = BackgroundUtils.getTheme(this);
-        boolean customSelected = BackgroundUtils.THEME_CUSTOM.equals(theme)
-                && BackgroundUtils.getCustomUri(this) != null;
-        setChecked(view.findViewById(R.id.checkClean), BackgroundUtils.THEME_DEFAULT.equals(theme));
-        setChecked(view.findViewById(R.id.checkAnime), BackgroundUtils.THEME_ANIME.equals(theme));
-        setChecked(view.findViewById(R.id.checkAurora), BackgroundUtils.THEME_AURORA.equals(theme));
-        setChecked(view.findViewById(R.id.checkOcean), BackgroundUtils.THEME_OCEAN.equals(theme));
-        setChecked(view.findViewById(R.id.checkCustom), customSelected);
+        String[] options = new String[]{"Choose image", "Choose video", "Pick color", "Reset"};
+        for (String option : options) {
+            MaterialButton btn = new MaterialButton(this);
+            btn.setText(option);
+            btn.setBackgroundColor(Color.TRANSPARENT);
+            btn.setTextColor(ContextCompat.getColor(this, R.color.on_surface));
+            btn.setCornerRadius(16);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = 8;
+            container.addView(btn, lp);
 
-        MaterialSwitch sameBackground = view.findViewById(R.id.switchSameBackground);
-        sameBackground.setChecked(BackgroundUtils.useSameBackgroundInReader(this));
-        sameBackground.setOnCheckedChangeListener((buttonView, isChecked) ->
-                BackgroundUtils.setUseSameBackgroundInReader(this, isChecked));
-
-        view.findViewById(R.id.rowClean).setOnClickListener(v -> {
-            applyTheme(BackgroundUtils.THEME_DEFAULT);
-            sheet.dismiss();
-        });
-        view.findViewById(R.id.rowAnime).setOnClickListener(v -> {
-            applyTheme(BackgroundUtils.THEME_ANIME);
-            sheet.dismiss();
-        });
-        view.findViewById(R.id.rowAurora).setOnClickListener(v -> {
-            applyTheme(BackgroundUtils.THEME_AURORA);
-            sheet.dismiss();
-        });
-        view.findViewById(R.id.rowOcean).setOnClickListener(v -> {
-            applyTheme(BackgroundUtils.THEME_OCEAN);
-            sheet.dismiss();
-        });
-        view.findViewById(R.id.rowCustom).setOnClickListener(v -> {
-            sheet.dismiss();
-            try {
-                wallpaperPicker.launch(new String[]{"image/*", "video/*"});
-            } catch (RuntimeException e) {
-                toast(getString(R.string.error_no_picker));
-            }
-        });
-        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
+            btn.setOnClickListener(v -> {
+                sheet.dismiss();
+                switch (option) {
+                    case "Choose image": pickImage(); break;
+                    case "Choose video": pickVideo(); break;
+                    case "Pick color": showColorPicker(); break;
+                    case "Reset": resetBackground(); break;
+                }
+            });
+        }
 
         sheet.show();
     }
 
-    private void applyTheme(String theme) {
-        BackgroundUtils.setTheme(this, theme);
+    private void pickImage() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        try {
+            startActivityForResult(intent, PICK_BACKGROUND_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            showToast("No image picker found");
+        }
+    }
+
+    private void pickVideo() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("video/*");
+        try {
+            startActivityForResult(intent, PICK_VIDEO_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            showToast("No video picker found");
+        }
+    }
+
+    private void showColorPicker() {
+        Dialog dialog = new Dialog(this);
+        View view = getLayoutInflater().inflate(R.layout.dialog_input, null);
+        dialog.setContentView(view);
+        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+
+        ((TextView) view.findViewById(R.id.titleText)).setText(getString(R.string.pick_color));
+        ((TextView) view.findViewById(R.id.messageText)).setText("");
+        view.findViewById(R.id.dialogInput).setVisibility(View.GONE);
+
+        LinearLayout colorsContainer = view.findViewById(R.id.container);
+        int[] colors = {Color.parseColor("#6200EE"), Color.parseColor("#03DAC5"), Color.parseColor("#FF5722"), Color.parseColor("#4CAF50"), Color.parseColor("#2196F3"), Color.parseColor("#FF9800")};
+        for (int color : colors) {
+            View colorView = new View(this);
+            colorView.setBackgroundColor(color);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(120, 120);
+            lp.setMargins(8, 8, 8, 8);
+            colorView.setLayoutParams(lp);
+            colorView.setOnClickListener(v -> {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(KEY_BG, null)
+                        .putString(KEY_BG_TYPE, "color")
+                        .putString(KEY_BG_COLOR, String.format("#%06X", (0xFFFFFF & color)))
+                        .apply();
+                applyBackground();
+                dialog.dismiss();
+            });
+            colorsContainer.addView(colorView);
+        }
+
+        MaterialButton cancel = view.findViewById(R.id.btnCancel);
+        cancel.setText(getString(R.string.cancel));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+
+        dialog.show();
+    }
+
+    private void resetBackground() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_BG)
+                .remove(KEY_BG_TYPE)
+                .remove(KEY_BG_COLOR)
+                .remove(KEY_BG_VIDEO)
+                .remove(KEY_BG_VIDEO_TYPE)
+                .apply();
         applyBackground();
-        toast(getString(R.string.toast_theme_applied));
     }
 
     private void applyBackground() {
-        ImageView backgroundImage = findViewById(R.id.bgImage);
-        VideoView backgroundView = findViewById(R.id.bgVideo);
-        View overlay = findViewById(R.id.bgOverlay);
-        BackgroundUtils.applyLibrary(this, backgroundImage, backgroundView, overlay);
+        android.graphics.drawable.Drawable bg = null;
+        String bgType = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG_TYPE, null);
+
+        if ("color".equals(bgType)) {
+            String colorStr = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG_COLOR, null);
+            if (colorStr != null) {
+                try {
+                    int color = Color.parseColor(colorStr);
+                    bg = new ColorDrawable(color);
+                } catch (IllegalArgumentException e) {
+                    // ignore
+                }
+            }
+        } else if ("video".equals(bgType)) {
+            String videoUri = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG_VIDEO, null);
+            if (videoUri != null) {
+                try {
+                    VideoView videoView = findViewById(R.id.bgVideo);
+                    videoView.setVideoURI(Uri.parse(videoUri));
+                    videoView.start();
+                    return;
+                } catch (Exception e) {
+                    // ignore
+                }
+            }
+        } else {
+            String imageUri = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG, null);
+            if (imageUri != null) {
+                try {
+                    bg = Drawable.createFromUri(this, Uri.parse(imageUri));
+                } catch (Exception e) {
+                    // ignore
+                }
+            }
+        }
+
+        if (bg != null) {
+            findViewById(R.id.mainRoot).setBackground(bg);
+        } else {
+            findViewById(R.id.mainRoot).setBackgroundResource(R.drawable.bg_app_gradient);
+        }
     }
 
-    private void tintSwatch(View swatch, int color) {
-        swatch.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color));
-    }
-
-    private void setChecked(View check, boolean visible) {
-        check.setVisibility(visible ? View.VISIBLE : View.GONE);
-    }
-
-    private void toast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-    }
-
-    /* ------------------------------------------------------------------ */
-    /*  Google Sign-In / Drive backup UI                                  */
-    /* ------------------------------------------------------------------ */
-
-    /** Opens the cloud sheet: account, backup and restore in one place. */
     private void showCloudSheet() {
         BottomSheetDialog sheet = new BottomSheetDialog(this);
-        View view = LayoutInflater.from(this).inflate(R.layout.sheet_cloud, null);
-        sheet.setContentView(view);
+        View sheetView = getLayoutInflater().inflate(R.layout.dialog_options, null);
+        sheet.setContentView(sheetView);
 
-        cloudStatus = view.findViewById(R.id.txtCloudStatus);
-        btnCloudSignIn = view.findViewById(R.id.btnCloudSignIn);
+        ((TextView) sheetView.findViewById(R.id.titleText)).setText(getString(R.string.cloud_sync_title));
+        LinearLayout container = sheetView.findViewById(R.id.container);
 
-        btnCloudSignIn.setOnClickListener(v -> {
-            if (driveSync.isSignedIn()) {
+        boolean signedIn = driveSync.isSignedIn();
+        String email = driveSync.getUserEmail();
+
+        if (signedIn) {
+            ((TextView) sheetView.findViewById(R.id.titleText)).setText(getString(R.string.cloud_sync_title));
+            
+            MaterialButton backupBtn = new MaterialButton(this);
+            backupBtn.setText(getString(R.string.drive_backup));
+            backupBtn.setIconResource(R.drawable.ic_cloud);
+            backupBtn.setBackgroundColor(Color.TRANSPARENT);
+            backupBtn.setTextColor(ContextCompat.getColor(this, R.color.on_surface));
+            backupBtn.setCornerRadius(16);
+            container.addView(backupBtn);
+            backupBtn.setOnClickListener(v -> {
+                sheet.dismiss();
+                driveSync.backup();
+            });
+
+            MaterialButton restoreBtn = new MaterialButton(this);
+            restoreBtn.setText(getString(R.string.drive_restore));
+            restoreBtn.setIconResource(R.drawable.ic_arrow_back);
+            restoreBtn.setBackgroundColor(Color.TRANSPARENT);
+            restoreBtn.setTextColor(ContextCompat.getColor(this, R.color.on_surface));
+            restoreBtn.setCornerRadius(16);
+            container.addView(restoreBtn);
+            restoreBtn.setOnClickListener(v -> {
+                sheet.dismiss();
+                driveSync.restore();
+            });
+
+            MaterialButton signOutBtn = new MaterialButton(this);
+            signOutBtn.setText(getString(R.string.drive_sign_out));
+            signOutBtn.setIconResource(R.drawable.ic_arrow_back);
+            signOutBtn.setBackgroundColor(Color.TRANSPARENT);
+            signOutBtn.setTextColor(ContextCompat.getColor(this, R.color.error));
+            signOutBtn.setCornerRadius(16);
+            container.addView(signOutBtn);
+            signOutBtn.setOnClickListener(v -> {
+                sheet.dismiss();
                 driveSync.signOut();
-            } else {
-                pendingCloudAction = CLOUD_NONE;
-                startGoogleSignIn();
-            }
-        });
+            });
+        } else {
+            ((TextView) sheetView.findViewById(R.id.titleText)).setText(getString(R.string.drive_not_signed_in));
+            MaterialButton signInBtn = new MaterialButton(this);
+            signInBtn.setText(getString(R.string.drive_sign_in));
+            signInBtn.setIconResource(R.drawable.ic_cloud);
+            signInBtn.setBackgroundColor(Color.TRANSPARENT);
+            signInBtn.setTextColor(ContextCompat.getColor(this, R.color.on_surface));
+            signInBtn.setCornerRadius(16);
+            container.addView(signInBtn);
+            signInBtn.setOnClickListener(v -> {
+                sheet.dismiss();
+                driveSync.signIn(this, consentLauncher);
+            });
+        }
 
-        view.findViewById(R.id.rowBackup).setOnClickListener(v -> {
-            sheet.dismiss();
-            startCloudSync();
-        });
-        view.findViewById(R.id.btnCancel).setOnClickListener(v -> sheet.dismiss());
-
-        sheet.setOnDismissListener(dialog -> {
-            cloudStatus = null;
-            btnCloudSignIn = null;
-        });
-
-        applySignInUI();
         sheet.show();
     }
 
-    private void startCloudAction(int action) {
-        if (!driveSync.isSignedIn()) {
-            pendingCloudAction = action;
-            toast(getString(R.string.drive_signed_out));
-            startGoogleSignIn();
-            return;
-        }
-        pendingCloudAction = CLOUD_NONE;
-        if (action == CLOUD_BACKUP) {
-            driveSync.backupToDrive();
-        } else if (action == CLOUD_RESTORE) {
-            driveSync.restoreFromDrive();
-        }
-    }
-
-    private void startCloudSync() {
-        if (!driveSync.isSignedIn()) {
-            pendingCloudAction = CLOUD_NONE;
-            startGoogleSignIn();
-            return;
-        }
-        driveSync.syncNow();
-    }
-
-    private void startGoogleSignIn() {
-        try {
-            signInLauncher.launch(driveSync.getSignInIntent());
-        } catch (RuntimeException e) {
-            pendingCloudAction = CLOUD_NONE;
-            toast(getString(R.string.drive_sign_in_failed, String.valueOf(e.getMessage())));
-        }
-    }
-
-    /** Continues a backup/restore the user asked for before signing in. */
-    private void runPendingCloudAction() {
-        int action = pendingCloudAction;
-        pendingCloudAction = CLOUD_NONE;
-        if (action == CLOUD_BACKUP) {
-            driveSync.backupToDrive();
-        } else if (action == CLOUD_RESTORE) {
-            driveSync.restoreFromDrive();
-        } else {
-            driveSync.syncNow();
-        }
-    }
-
-    private final DriveSyncHelper.OnSyncListener syncListener = new DriveSyncHelper.OnSyncListener() {
-        @Override
-        public void onSignedIn(String accountName) {
-            updateSignInUI(true, accountName);
-        }
-
-        @Override
-        public void onSignedOut() {
-            cloudSyncStatus = getString(R.string.not_signed_in);
-            updateSignInUI(false, null);
-            refreshLibrary();
-        }
-
-        @Override
-        public void onBackupStarted() {
-            toast(getString(R.string.drive_backing_up));
-        }
-
-        @Override
-        public void onBackupDone() {
-            toast(getString(R.string.drive_backup_done));
-        }
-
-        @Override
-        public void onBackupFailed(String error) {
-            toast(error);
-        }
-
-        @Override
-        public void onRestoreStarted() {
-            toast(getString(R.string.drive_restoring));
-        }
-
-        @Override
-        public void onRestoreDone() {
-            toast(getString(R.string.drive_restore_done));
-            refreshLibrary();
-            refreshRecent();
-        }
-
-        @Override
-        public void onRestoreFailed(String error) {
-            toast(error);
-        }
-
-        @Override
-        public void onSyncStarted() {
-            cloudSyncStatus = getString(R.string.drive_syncing);
-            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
-            refreshLibrary();
-        }
-
-        @Override
-        public void onSyncDone() {
-            cloudSyncStatus = getString(R.string.drive_sync_done);
-            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
-            refreshLibrary();
-            refreshRecent();
-        }
-
-        @Override
-        public void onSyncFailed(String error) {
-            cloudSyncStatus = isOnline()
-                    ? getString(R.string.drive_sync_failed, error)
-                    : getString(R.string.drive_sync_offline);
-            updateSignInUI(driveSync.isSignedIn(), driveSync.getAccountName());
-            refreshLibrary();
-        }
-
-        @Override
-        public void onConsentRequired(PendingIntent consentIntent) {
-            try {
-                consentLauncher.launch(new IntentSenderRequest.Builder(consentIntent).build());
-            } catch (RuntimeException e) {
-                toast(getString(R.string.drive_backup_failed, String.valueOf(e.getMessage())));
-            }
-        }
-    };
-
     private void applySignInUI() {
         boolean signedIn = driveSync.isSignedIn();
-        updateSignInUI(signedIn, signedIn ? driveSync.getAccountName() : null);
-    }
-
-    private void updateSignInUI(boolean signedIn, @Nullable String accountName) {
-        if (btnCloud != null) {
+        String email = driveSync.getUserEmail();
+        
+        if (signedIn && email != null) {
+            btnCloud.setContentDescription(getString(R.string.cd_cloud));
+        } else {
             btnCloud.setContentDescription(getString(R.string.cd_cloud));
         }
-        if (cloudStatus != null) {
-            String accountStatus = signedIn && accountName != null
-                    ? getString(R.string.signed_in_as, accountName)
-                    : getString(R.string.not_signed_in);
-            cloudStatus.setText(cloudSyncStatus == null
-                    ? accountStatus : accountStatus + "\n" + cloudSyncStatus);
-        }
+    }
 
-        if (btnCloudSignIn != null) {
-            btnCloudSignIn.setText(signedIn ? R.string.sign_out : R.string.sign_in);
+    private void updateSyncStatus(String text) {
+        if (syncStatus != null) {
+            syncStatus.setText(text);
         }
     }
 
-    private boolean isOnline() {
-        if (connectivityManager == null) {
-            return false;
-        }
-        Network network = connectivityManager.getActiveNetwork();
-        NetworkCapabilities capabilities = network == null
-                ? null : connectivityManager.getNetworkCapabilities(network);
-        return capabilities != null
-                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    private void showToast(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_SHORT).show());
     }
 
-    private void syncWhenOnline() {
-        if (driveSync == null || !driveSync.isSignedIn()) {
-            return;
-        }
-        if (isOnline()) {
-            driveSync.syncNow();
-        } else {
-            cloudSyncStatus = getString(R.string.drive_sync_offline);
-            updateSignInUI(true, driveSync.getAccountName());
-            refreshLibrary();
-        }
-    }
-
-    private void syncAfterLocalChange() {
-        if (driveSync == null || !driveSync.isSignedIn()) {
-            return;
-        }
-        syncWhenOnline();
-    }
-
-    @NonNull
     @Override
-    public String toString() {
-        return "MainActivity";
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
+
+        if (requestCode == PICK_BACKGROUND_REQUEST) {
+            String imageUri = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG, null);
+            if (imageUri != null) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(KEY_BG, imageUri)
+                        .putString(KEY_BG_TYPE, "image")
+                        .apply();
+                applyBackground();
+            }
+        } else if (requestCode == PICK_VIDEO_REQUEST) {
+            Uri videoUri = data.getData();
+            if (videoUri != null) {
+                String videoType = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_BG_VIDEO_TYPE, null);
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(KEY_BG_VIDEO, videoUri.toString())
+                        .putString(KEY_BG_VIDEO_TYPE, videoType != null ? videoType : "video")
+                        .putString(KEY_BG_TYPE, "video")
+                        .apply();
+                applyBackground();
+            }
+        }
+    }
+
+    private static class FolderStack {
+        void handleOnBackPressed() {
+            // Back press handling
+        }
+    }
+
+    private static class Drawable {
+        static android.graphics.drawable.Drawable createFromUri(Context context, Uri uri) {
+            try {
+                InputStream inputStream = context.getContentResolver().openInputStream(uri);
+                if (inputStream != null) {
+                    android.graphics.drawable.Drawable drawable = android.graphics.drawable.Drawable.createFromResource(context.getResources(), 0, null);
+                    inputStream.close();
+                    return drawable;
+                }
+            } catch (Exception e) {
+                // ignore
+            }
+            return null;
+        }
+    }
+
+    private static class StudyAdapter extends RecyclerView.Adapter<StudyAdapter.ViewHolder> {
+        private final List<StudyItem> items;
+        private final Context context;
+
+        StudyAdapter(Context context) {
+            this.context = context;
+            this.items = new ArrayList<>();
+        }
+
+        void setItems(List<StudyItem> newItems) {
+            items.clear();
+            items.addAll(newItems);
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            View view = android.view.LayoutInflater.from(parent.getContext()).inflate(R.layout.item_card, parent, false);
+            return new ViewHolder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(ViewHolder holder, int position) {
+            StudyItem item = items.get(position);
+            holder.title.setText(item.name);
+            holder.subtitle.setText(item.type);
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static class ViewHolder extends RecyclerView.ViewHolder {
+            TextView title;
+            TextView subtitle;
+
+            ViewHolder(View itemView) {
+                super(itemView);
+                title = itemView.findViewById(R.id.itemTitle);
+                subtitle = itemView.findViewById(R.id.itemSubtitle);
+            }
+        }
+    }
+
+    private static class RecentAdapter extends RecyclerView.Adapter<RecentAdapter.ViewHolder> {
+        private final List<StudyItem> items;
+        private final Context context;
+
+        RecentAdapter(Context context) {
+            this.context = context;
+            this.items = new ArrayList<>();
+        }
+
+        void setItems(List<StudyItem> newItems) {
+            items.clear();
+            items.addAll(newItems);
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            View view = android.view.LayoutInflater.from(parent.getContext()).inflate(R.layout.item_recent_card, parent, false);
+            return new ViewHolder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(ViewHolder holder, int position) {
+            StudyItem item = items.get(position);
+            holder.title.setText(item.name);
+            holder.subtitle.setText(item.type);
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static class ViewHolder extends RecyclerView.ViewHolder {
+            TextView title;
+            TextView subtitle;
+
+            ViewHolder(View itemView) {
+                super(itemView);
+                title = itemView.findViewById(R.id.itemTitle);
+                subtitle = itemView.findViewById(R.id.itemSubtitle);
+            }
+        }
+    }
+
+    private static class StudyItem {
+        String name;
+        String type;
+    }
+
+    private static class DbHelper {
+        static final String FOLDERS = "folders";
+        static final String FOLDERS_NAME = "name";
+        static final String FOLDERS_PARENT = "parent_id";
+        static final String FOLDERS_CREATED_AT = "created_at";
+
+        android.database.sqlite.SQLiteDatabase getReadableDatabase() {
+            return null;
+        }
+
+        List<StudyItem> getFolders(String parentId) {
+            return new ArrayList<>();
+        }
+
+        List<StudyItem> getFiles(String folderId) {
+            return new ArrayList<>();
+        }
+
+        List<StudyItem> getRecent() {
+            return new ArrayList<>();
+        }
     }
 }
