@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TwoPartyPDF</string>
 
@@ -135,4 +136,42 @@
     <string name="drive_consent_cancelled">Drive permission was not granted</string>
     <string name="drive_invalid_backup">That backup file could not be read</string>
     <string name="drive_legacy_pdf_missing">This older backup has no Drive copy of “%1$s”, and its original file is unavailable on this device.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Welcome to TwoPartyPDF</string>
+    <string name="onboarding_step1_title">Add your PDFs</string>
+    <string name="onboarding_step1_body">Tap the Add button to bring in PDFs from your device. Your files stay on your device — we never upload them without your permission.</string>
+    <string name="onboarding_step2_title">Organize by folders</string>
+    <string name="onboarding_step2_body">Create folders for each subject or topic. Long-press any item to see more options.</string>
+    <string name="onboarding_step3_title">Sync across devices</string>
+    <string name="onboarding_step3_body">Sign in with Google to keep your library and reading progress in sync between your phone and PC.</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_get_started">Get started</string>
+
+    <!-- Delete undo -->
+    <string name="toast_deleted_undo">Deleted \"%1$s\"</string>
+    <string name="action_undo">Undo</string>
+    <string name="toast_restored">Restored \"%1$s\"</string>
+
+    <!-- Loading status -->
+    <string name="sync_status_syncing">Syncing…</string>
+    <string name="sync_status_synced">Synced</string>
+    <string name="sync_status_offline">Offline</string>
+    <string name="sync_status_backup">Backing up…</string>
+    <string name="sync_status_restore">Restoring…</string>
+
+    <!-- Reader progress -->
+    <string name="reader_page_percent">%1$d / %2$d (%3$d%%)</string>
+    <string name="reader_reading_time">%1$d min left</string>
+    <string name="reader_reading_time_done">Done</string>
+
+    <!-- Bulk actions -->
+    <string name="bulk_selected_count">%1$d selected</string>
+    <string name="bulk_action_delete">Delete</string>
+    <string name="bulk_action_cancel">Cancel</string>
+    <string name="bulk_confirm_delete">Delete %1$d items?</string>
+    <string name="bulk_confirm_message">This will remove the selected items from your library. Your files stay on the device.</string>
+    <string name="cd_bulk_select">Select item</string>
+    <string name="toast_bulk_deleted">Deleted %1$d items</string>
 </resources>
