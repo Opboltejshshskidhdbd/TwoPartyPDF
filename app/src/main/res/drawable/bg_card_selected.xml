@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Selection tint drawn over a library card while multi-select is active. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1F2563EB" />
+    <corners android:radius="@dimen/radius_md" />
+</shape>
