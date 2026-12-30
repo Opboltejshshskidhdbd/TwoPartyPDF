@@ -42,7 +42,7 @@ For Windows, extract the `TwoPartyPDF-v1.0.0-Windows-x64.zip` asset and launch `
 ### Windows desktop
 
 The CI workflow also builds a Windows x64 desktop reader. Download the `TwoPartyPDF-Windows-x64`
-artifact from a successful Actions run, extract it, and launch `TwoPartyPDF.exe`. Use **Open PDF`
+artifact from a successful Actions run, extract it, and launch `TwoPartyPDF.exe`. Use **Open PDF**
 (or `Ctrl+O`) to choose a document; pages can be turned with the on-screen controls or left/right
 arrow keys. The desktop app can sync with the same Google Drive library as Android. Use **Sync with Drive** to sign
 in, and **Synced PDFs** to open PDFs available from your phone. PDFs opened from the PC are added to the
@@ -146,11 +146,10 @@ Use one Google Cloud project for both OAuth clients:
    Public distribution requires publishing the consent screen and completing any Google verification
    required for the Drive scope.
 
-The previously published debug APK uses the SHA-1 above. This release uses a persistent signing key.
-No separate Android OAuth client is needed for this fingerprint.
-Keep the old Android client for the old APK. The release workflow reads the signing keystore from the
-`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` repository Actions secrets; never commit the
-keystore or its password. Without matching OAuth clients, offline reading still works but Drive sync does not.
+Releases are signed with a persistent key, so the fingerprint above is the only Android one you need.
+The release workflow reads the signing keystore from the `ANDROID_KEYSTORE_BASE64` and
+`ANDROID_KEYSTORE_PASSWORD` repository Actions secrets; never commit the keystore or its password.
+Without matching OAuth clients, offline reading still works but Drive sync does not.
 
 ---
 
