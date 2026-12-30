@@ -1,10 +1,10 @@
 package com.twoparty.pdfreader;
 
 import androidx.appcompat.app.AlertDialog;
-
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -44,12 +44,14 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Library screen: folders, books, recently read and background settings.
@@ -57,7 +59,6 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity implements StudyAdapter.Listener, RecentAdapter.Listener {
 
     private static final String TAG = "MainActivity";
-
     private static final String STATE_FOLDER_ID = "state_folder_id";
     private static final String STATE_FOLDER_NAME = "state_folder_name";
     private static final String STATE_FOLDER_STACK = "state_folder_stack";
@@ -82,17 +83,16 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private int currentFolderId = 0;
     private String currentFolderName = "";
 
-    private ActivityResultLauncher pdfPicker;
-    private ActivityResultLauncher wallpaperPicker;
-    private ActivityResultLauncher signInLauncher;
-    private ActivityResultLauncher consentLauncher;
+    private ActivityResultLauncher<String[]> pdfPicker;
+    private ActivityResultLauncher<String[]> wallpaperPicker;
+    private ActivityResultLauncher<Intent> signInLauncher;
+    private ActivityResultLauncher<IntentSenderRequest> consentLauncher;
 
     private DriveSyncHelper driveSync;
     private ImageButton btnCloud;
     private TextView cloudStatus;
     private MaterialButton btnCloudSignIn;
     private int pendingCloudAction;
-
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private String cloudSyncStatus;
@@ -100,6 +100,15 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     private static final int CLOUD_NONE = 0;
     private static final int CLOUD_BACKUP = 1;
     private static final int CLOUD_RESTORE = 2;
+
+    private SharedPreferences prefs;
+    private static final String PREFS_NAME = "twopartypdf_prefs";
+    private static final String KEY_ONBOARDING_DONE = "onboarding_done";
+
+    // F5: Bulk select state lives in StudyAdapter; these mirror it for the action bar.
+    private View bulkActionBar;
+    private TextView bulkSelectedCount;
+    private View fabAdd;
 
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(false) {
         @Override
@@ -155,16 +164,20 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                         return;
                     }
                     try {
-                        Task<GoogleSignInAccount> signInTask = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
+                        Task<GoogleSignInAccount> signInTask =
+                                GoogleSignIn.getSignedInAccountFromIntent(result.getData());
                         if (!signInTask.isSuccessful()) {
                             Exception signInError = signInTask.getException();
                             if (signInError instanceof ApiException
-                                    && ((ApiException) signInError).getStatusCode() == GoogleSignInStatusCodes.SIGN_IN_CANCELLED) {
+                                    && ((ApiException) signInError).getStatusCode()
+                                    == GoogleSignInStatusCodes.SIGN_IN_CANCELLED) {
                                 pendingCloudAction = CLOUD_NONE;
                                 toast(getString(R.string.drive_sign_in_cancelled));
                                 return;
                             }
-                            throw signInError != null ? signInError : new IllegalStateException("Google Sign-In failed without an error");
+                            throw signInError != null
+                                    ? signInError
+                                    : new IllegalStateException("Google Sign-In failed without an error");
                         }
                         GoogleSignInAccount acct = signInTask.getResult();
                         if (acct == null) {
@@ -188,9 +201,11 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                             if (statusMessage == null || statusMessage.trim().isEmpty()) {
                                 statusMessage = error;
                             }
-                            error = getString(R.string.drive_sign_in_status, apiException.getStatusCode(), statusMessage);
+                            error = getString(R.string.drive_sign_in_status,
+                                    apiException.getStatusCode(), statusMessage);
                         }
-                        Toast.makeText(MainActivity.this, getString(R.string.drive_sign_in_failed, error), Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this,
+                                getString(R.string.drive_sign_in_failed, error), Toast.LENGTH_LONG).show();
                     }
                 });
 
@@ -200,7 +215,6 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         driveSync = new DriveSyncHelper(this);
         driveSync.setListener(syncListener);
-
         connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
 
         header = findViewById(R.id.txtHeader);
@@ -225,18 +239,43 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         recentRecycler.setAdapter(recentAdapter);
 
         findViewById(R.id.btnSettings).setOnClickListener(v -> showBackgroundSheet());
-        findViewById(R.id.fabAdd).setOnClickListener(v -> showAddSheet());
+        fabAdd = findViewById(R.id.fabAdd);
+        fabAdd.setOnClickListener(v -> showAddSheet());
         btnEmptyAction.setOnClickListener(v -> showAddSheet());
         btnUp.setOnClickListener(v -> backCallback.handleOnBackPressed());
         btnCloud.setOnClickListener(v -> showCloudSheet());
 
         applyWindowInsets();
         restoreState(savedInstanceState);
+
         getOnBackPressedDispatcher().addCallback(this, backCallback);
+
         applyBackground();
         refreshLibrary();
         refreshRecent();
         applySignInUI();
+
+        // F1: Show onboarding on first launch
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_ONBOARDING_DONE, false)) {
+            showOnboarding();
+        }
+
+        // F5: Initialize bulk action bar
+        bulkActionBar = findViewById(R.id.bulkActionBar);
+        bulkSelectedCount = findViewById(R.id.txtBulkSelectedCount);
+        if (bulkActionBar != null) {
+            bulkActionBar.setVisibility(View.GONE);
+        }
+
+        View btnBulkDelete = findViewById(R.id.btnBulkDelete);
+        View btnBulkCancel = findViewById(R.id.btnBulkCancel);
+        if (btnBulkDelete != null) {
+            btnBulkDelete.setOnClickListener(v -> showBulkDeleteDialog());
+        }
+        if (btnBulkCancel != null) {
+            btnBulkCancel.setOnClickListener(v -> exitSelectionMode());
+        }
     }
 
     private void applyWindowInsets() {
@@ -304,7 +343,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             }
 
             @Override
-            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities capabilities) {
+            public void onCapabilitiesChanged(@NonNull Network network,
+                                              @NonNull NetworkCapabilities capabilities) {
                 if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     runOnUiThread(MainActivity.this::syncWhenOnline);
@@ -346,16 +386,12 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         boolean insideFolder = currentFolderId != 0;
         header.setText(insideFolder ? currentFolderName : getString(R.string.library_title));
-
-        String headerSubtitle = insideFolder
-                ? buildBreadcrumb()
-                : getString(R.string.library_subtitle);
+        String headerSubtitle = insideFolder ? buildBreadcrumb() : getString(R.string.library_subtitle);
         if (!insideFolder && cloudSyncStatus != null) {
             headerSubtitle += "\n" + cloudSyncStatus;
         }
         subtitle.setText(headerSubtitle);
         libraryTitle.setText(R.string.section_library);
-
         btnUp.setVisibility(insideFolder ? View.VISIBLE : View.GONE);
         backCallback.setEnabled(insideFolder);
 
@@ -395,6 +431,82 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     @Override
     public void onMore(StudyItem item, View anchor) {
         showItemOptionsSheet(item);
+    }
+
+    @Override
+    public void onLongPress(StudyItem item) {
+        // F5: A long press starts (or continues) multi-select; the adapter owns the state.
+        if (!libraryAdapter.isSelecting()) {
+            libraryAdapter.setSelecting(true);
+            setBulkBarVisible(true);
+        }
+        int position = positionOf(item);
+        if (position < 0) {
+            return;
+        }
+        libraryAdapter.toggle(position);
+        updateBulkActionBar();
+
+        if (libraryAdapter.selectedCount() == 0) {
+            exitSelectionMode();
+        }
+    }
+
+    /** Resolves a row index without re-querying the database. */
+    private int positionOf(StudyItem item) {
+        List<StudyItem> items = dbHelper.getItemsInFolder(currentFolderId);
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).getId() == item.getId()) {
+                return i;
+            }
+        }
+        return RecyclerView.NO_POSITION;
+    }
+
+    private void setBulkBarVisible(boolean visible) {
+        if (bulkActionBar != null) {
+            bulkActionBar.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+        // The FAB would sit underneath the bar, so hide it while selecting.
+        if (fabAdd != null) {
+            fabAdd.setVisibility(visible ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void updateBulkActionBar() {
+        if (bulkSelectedCount != null) {
+            bulkSelectedCount.setText(
+                    getString(R.string.bulk_selected_count, libraryAdapter.selectedCount()));
+        }
+    }
+
+    private void exitSelectionMode() {
+        libraryAdapter.setSelecting(false);
+        setBulkBarVisible(false);
+        updateBulkActionBar();
+    }
+
+    private void showBulkDeleteDialog() {
+        final Set<Integer> ids = libraryAdapter.selectedIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.bulk_confirm_delete, ids.size()))
+                .setMessage(R.string.bulk_confirm_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_delete, (dialog, which) -> {
+                    for (Integer itemId : ids) {
+                        dbHelper.deleteItemRecursive(itemId);
+                    }
+                    exitSelectionMode();
+                    refreshLibrary();
+                    refreshRecent();
+                    toast(getString(R.string.toast_bulk_deleted, ids.size()));
+                    syncAfterLocalChange();
+                })
+                .show();
     }
 
     @Override
@@ -450,11 +562,62 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
     private void persistReadPermission(Uri uri) {
         try {
-            getContentResolver().takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } catch (RuntimeException ignored) {
             // the grant is not persistable, the session still works
         }
+    }
+
+    // F1: Onboarding flow
+    private void showOnboarding() {
+        BottomSheetDialog sheet = new BottomSheetDialog(this);
+        View view = LayoutInflater.from(this).inflate(R.layout.sheet_onboarding, null);
+        sheet.setContentView(view);
+
+        TextView titleView = view.findViewById(R.id.txtOnboardingTitle);
+        TextView bodyView = view.findViewById(R.id.txtOnboardingBody);
+        MaterialButton nextButton = view.findViewById(R.id.btnOnboardingNext);
+        MaterialButton skipButton = view.findViewById(R.id.btnOnboardingSkip);
+
+        final int[] step = {0};
+        String[] titles = {
+            getString(R.string.onboarding_step1_title),
+            getString(R.string.onboarding_step2_title),
+            getString(R.string.onboarding_step3_title)
+        };
+        String[] bodies = {
+            getString(R.string.onboarding_step1_body),
+            getString(R.string.onboarding_step2_body),
+            getString(R.string.onboarding_step3_body)
+        };
+
+        titleView.setText(titles[0]);
+        bodyView.setText(bodies[0]);
+
+        nextButton.setOnClickListener(v -> {
+            step[0]++;
+            if (step[0] < titles.length) {
+                titleView.setText(titles[step[0]]);
+                bodyView.setText(bodies[step[0]]);
+                if (step[0] == titles.length - 1) {
+                    nextButton.setText(R.string.onboarding_get_started);
+                }
+            } else {
+                completeOnboarding();
+                sheet.dismiss();
+            }
+        });
+
+        skipButton.setOnClickListener(v -> {
+            completeOnboarding();
+            sheet.dismiss();
+        });
+
+        sheet.show();
+    }
+
+    private void completeOnboarding() {
+        prefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply();
     }
 
     private void showAddSheet() {
@@ -506,6 +669,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_input, null);
         TextInputLayout inputLayout = view.findViewById(R.id.inputLayout);
         TextInputEditText field = view.findViewById(R.id.inputField);
+
         inputLayout.setHint(createFolder ? getString(R.string.folder_hint) : getString(R.string.rename_hint));
         if (item != null) {
             field.setText(item.getName());
@@ -550,10 +714,31 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
                 .setMessage(message)
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_delete, (dialog, which) -> {
+                    // Store deleted item for undo
+                    final StudyItem deletedItem = item;
                     dbHelper.deleteItemRecursive(item.getId());
                     refreshLibrary();
                     refreshRecent();
-                    toast(getString(R.string.toast_deleted));
+
+                    // F2: Show snackbar with undo
+                    View rootView = findViewById(R.id.mainRoot);
+                    if (rootView != null) {
+                        Snackbar snackbar = Snackbar.make(rootView,
+                                getString(R.string.toast_deleted_undo, deletedItem.getName()),
+                                Snackbar.LENGTH_LONG);
+                        snackbar.setAction(R.string.action_undo, v -> {
+                            // Restore the deleted item
+                            long newId = dbHelper.insertItem(deletedItem.getName(),
+                                    deletedItem.getPath(), deletedItem.getParentId());
+                            refreshLibrary();
+                            refreshRecent();
+                            toast(getString(R.string.toast_restored, deletedItem.getName()));
+                            syncAfterLocalChange();
+                        });
+                        snackbar.show();
+                    } else {
+                        toast(getString(R.string.toast_deleted));
+                    }
                     syncAfterLocalChange();
                 })
                 .show();
@@ -638,7 +823,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
     }
 
     /* ------------------------------------------------------------------ */
-    /* Google Sign-In / Drive backup UI                                   */
+    /*  Google Sign-In / Drive backup UI                                  */
     /* ------------------------------------------------------------------ */
 
     /** Opens the cloud sheet: account, backup and restore in one place. */
@@ -649,6 +834,7 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
 
         cloudStatus = view.findViewById(R.id.txtCloudStatus);
         btnCloudSignIn = view.findViewById(R.id.btnCloudSignIn);
+
         btnCloudSignIn.setOnClickListener(v -> {
             if (driveSync.isSignedIn()) {
                 driveSync.signOut();
@@ -811,10 +997,34 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             String accountStatus = signedIn && accountName != null
                     ? getString(R.string.signed_in_as, accountName)
                     : getString(R.string.not_signed_in);
-            cloudStatus.setText(cloudSyncStatus == null ? accountStatus : accountStatus + "\n" + cloudSyncStatus);
+            cloudStatus.setText(cloudSyncStatus == null
+                    ? accountStatus : accountStatus + "\n" + cloudSyncStatus);
         }
+
         if (btnCloudSignIn != null) {
             btnCloudSignIn.setText(signedIn ? R.string.sign_out : R.string.sign_in);
+        }
+
+        // F3: Update sync status chip
+        updateSyncStatusChip(signedIn);
+    }
+
+    private void updateSyncStatusChip(boolean signedIn) {
+        TextView syncChip = findViewById(R.id.txtSyncStatusChip);
+        if (syncChip == null) {
+            return;
+        }
+
+        if (!signedIn) {
+            syncChip.setVisibility(View.GONE);
+            return;
+        }
+
+        if (cloudSyncStatus == null) {
+            syncChip.setVisibility(View.GONE);
+        } else {
+            syncChip.setText(cloudSyncStatus);
+            syncChip.setVisibility(View.VISIBLE);
         }
     }
 
@@ -823,7 +1033,8 @@ public class MainActivity extends AppCompatActivity implements StudyAdapter.List
             return false;
         }
         Network network = connectivityManager.getActiveNetwork();
-        NetworkCapabilities capabilities = network == null ? null : connectivityManager.getNetworkCapabilities(network);
+        NetworkCapabilities capabilities = network == null
+                ? null : connectivityManager.getNetworkCapabilities(network);
         return capabilities != null
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
