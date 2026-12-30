@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.github.barteksc.pdfviewer.PDFView;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
 
 /**
  * Full screen PDF reader with page tracking and reading history.
@@ -42,6 +43,8 @@ public class PdfViewActivity extends AppCompatActivity {
     private ImageButton previousPageButton;
     private ImageButton nextPageButton;
     private TextView syncStatusView;
+    private LinearProgressIndicator readingProgressBar;
+    private TextView readingTimeView;
     private DBHelper dbHelper;
     private DriveSyncHelper driveSync;
     private ConnectivityManager connectivityManager;
@@ -85,6 +88,8 @@ public class PdfViewActivity extends AppCompatActivity {
         syncStatusView = findViewById(R.id.txtSyncStatus);
         previousPageButton = findViewById(R.id.btnPreviousPage);
         nextPageButton = findViewById(R.id.btnNextPage);
+        readingProgressBar = findViewById(R.id.readingProgressBar);
+        readingTimeView = findViewById(R.id.txtReadingTime);
 
         ImageButton back = findViewById(R.id.btnPdfBack);
         back.setOnClickListener(v -> finish());
@@ -162,9 +167,34 @@ public class PdfViewActivity extends AppCompatActivity {
 
     private void updatePageChip(int page, int total) {
         if (total > 0) {
-            pageChip.setText(getString(R.string.reader_page_indicator, page, total));
+            // F4: Show page with percentage
+            int percentage = (int) ((page * 100.0) / total);
+            pageChip.setText(getString(R.string.reader_page_percent, page, total, percentage));
         } else {
             pageChip.setText(getString(R.string.reader_page_indicator, page, page));
+        }
+        updateReadingProgress(page, total);
+    }
+
+    /** F4: Update the reading progress bar and time estimate. */
+    private void updateReadingProgress(int page, int total) {
+        if (readingProgressBar != null && total > 0) {
+            int percentage = (int) ((page * 100.0) / total);
+            readingProgressBar.setProgress(percentage);
+        }
+        if (readingTimeView != null) {
+            if (total > 0 && page < total) {
+                // Estimate ~1 minute per 2 pages remaining
+                int pagesLeft = total - page;
+                int minutesLeft = Math.max(1, (pagesLeft + 1) / 2);
+                readingTimeView.setText(getString(R.string.reader_reading_time, minutesLeft));
+                readingTimeView.setVisibility(android.view.View.VISIBLE);
+            } else if (total > 0 && page >= total) {
+                readingTimeView.setText(R.string.reader_reading_time_done);
+                readingTimeView.setVisibility(android.view.View.VISIBLE);
+            } else {
+                readingTimeView.setVisibility(android.view.View.GONE);
+            }
         }
     }
 
