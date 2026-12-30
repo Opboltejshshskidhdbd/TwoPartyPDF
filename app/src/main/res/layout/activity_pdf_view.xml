@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/pdfRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -76,63 +78,90 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:background="@drawable/bg_pdf_title_bar"
         android:paddingStart="@dimen/space_md"
         android:paddingTop="@dimen/space_md"
         android:paddingEnd="@dimen/space_md"
         android:paddingBottom="@dimen/space_sm">
 
-        <ImageButton
-            android:id="@+id/btnPdfBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:background="@drawable/bg_pdf_icon_button"
-            android:contentDescription="@string/reader_back"
-            android:padding="10dp"
-            android:src="@drawable/ic_arrow_back"
-            android:tint="#F8FAFC" />
-
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/space_sm"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pdf_title_chip"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="14dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="10dp"
-            android:paddingBottom="8dp">
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/txtPdfTitle"
+            <ImageButton
+                android:id="@+id/btnPdfBack"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_pdf_icon_button"
+                android:contentDescription="@string/reader_back"
+                android:padding="10dp"
+                android:src="@drawable/ic_arrow_back"
+                android:tint="#F8FAFC" />
+
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_sm"
                 android:layout_weight="1"
-                android:ellipsize="middle"
-                android:maxLines="1"
-                android:text="@string/reader_title_fallback"
-                android:textColor="#F8FAFC"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:background="@drawable/bg_pdf_title_chip"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="8dp">
 
-            <TextView
-                android:id="@+id/txtPageChip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/bg_pdf_page_chip"
-                android:paddingStart="9dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="9dp"
-                android:paddingBottom="3dp"
-                android:text="1 / 1"
-                android:textColor="#E2E8F0"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/txtPdfTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="middle"
+                    android:maxLines="1"
+                    android:text="@string/reader_title_fallback"
+                    android:textColor="#F8FAFC"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/txtPageChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_pdf_page_chip"
+                    android:paddingStart="9dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="9dp"
+                    android:paddingBottom="3dp"
+                    android:text="1 / 1"
+                    android:textColor="#E2E8F0"
+                    android:textSize="11sp" />
+
+                <!-- F4: Reading time estimate -->
+                <TextView
+                    android:id="@+id/txtReadingTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:textColor="#94A3B8"
+                    android:textSize="10sp"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
+
+        <!-- F4: Reading progress bar, anchored under the title row -->
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/readingProgressBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:progress="0"
+            app:indicatorColor="@color/brand_primary"
+            app:trackColor="#33FFFFFF"
+            app:trackThickness="3dp" />
     </LinearLayout>
 
     <TextView
